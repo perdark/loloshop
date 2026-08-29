@@ -83,6 +83,12 @@ function nextFriday(daysOut = 21) {
 
 test.after(async () => {
   await query(`DELETE FROM punch_raw WHERE device_sn = $1`, [DEVICE_SN]);
+  await query(
+    `DELETE FROM staff_salary_transactions WHERE user_id = ANY($1::uuid[])`, [fx.users]);
+  await query(`DELETE FROM staff_attendance_breaks WHERE user_id = ANY($1::uuid[])`, [fx.users]);
+  await query(
+    `DELETE FROM notifications WHERE type = 'attendance_break_auto_closed'
+       AND body_ar LIKE $1`, [`%${TAG}%`]);
   await query(`DELETE FROM staff_attendance_records WHERE user_id = ANY($1::uuid[])`, [fx.users]);
   await query(`DELETE FROM staff_device_pins WHERE pin = ANY($1::int[])`, [fx.pins]);
   await query(`DELETE FROM staff_attendance_user_settings WHERE user_id = ANY($1::uuid[])`, [fx.users]);
@@ -345,4 +351,163 @@ test('10. allocatePin returns the lowest free number, skipping taken ones', asyn
   const pinC = await mkPin(c);
   assert.equal(pinC, pinB);
   assert.notEqual(pinC, pinA);
+});
+
+
+// ─── الخروج المؤقت on the device ───────────────────────────────────────────────────────────
+// Owner decision 2026-08-29: the break stamp moved onto the K40 and the admin's إذن was
+// removed from it. Spec: docs/superpowers/specs/2026-08-29-device-break-and-status-punches.md
+const BREAK_OUT = 2;
+const BREAK_IN = 3;
+
+async function breaksOf(userId) {
+  const { rows } = await query(
+    `SELECT * FROM staff_attendance_breaks WHERE user_id = $1 ORDER BY left_at ASC`, [userId]);
+  return rows;
+}
+
+test('11. status 2 then status 3 records one break of the real elapsed minutes', async () => {
+  const userId = await mkStaff({ rate: 100 });
+  const pin = await mkPin(userId);
+  await ingest([
+    mkPunch(pin, '2027-02-01 09:00:00'),
+    mkPunch(pin, '2027-02-01 12:00:00', { status: BREAK_OUT }),
+    mkPunch(pin, '2027-02-01 12:30:00', { status: BREAK_IN }),
+  ]);
+
+  const rows = await breaksOf(userId);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].state, 'returned');
+  assert.equal(rows[0].minutes, 30);
+  assert.equal(rows[0].auto_closed, false);
+});
+
+test('12. a break inside the monthly allowance is FREE even though nobody approved it', async () => {
+  // The whole point of the owner decision: approval no longer gates money.
+  const userId = await mkStaff({ rate: 100 });
+  const pin = await mkPin(userId);
+  await ingest([
+    mkPunch(pin, '2027-02-02 09:00:00'),
+    mkPunch(pin, '2027-02-02 12:00:00', { status: BREAK_OUT }),
+    mkPunch(pin, '2027-02-02 12:20:00', { status: BREAK_IN }),
+  ]);
+
+  const [row] = await breaksOf(userId);
+  assert.equal(row.minutes, 20);
+  assert.notEqual(row.approval, 'approved-by-an-admin-somewhere');
+  assert.equal(row.free_minutes, 20, 'allowance is the rule — the minutes are free');
+  assert.equal(row.deducted_minutes, 0);
+  assert.equal(Number(row.deduction_amount), 0);
+  const txns = await query(
+    `SELECT * FROM staff_salary_transactions
+      WHERE user_id = $1 AND source_type = 'attendance_break' AND deleted_at IS NULL`, [userId]);
+  assert.equal(txns.rows.length, 0, 'no salary deduction for a break inside the allowance');
+});
+
+test('13. minutes beyond the monthly allowance are charged at the per-minute rate', async () => {
+  const userId = await mkStaff({ rate: 100 });
+  const pin = await mkPin(userId);
+  // Squeeze the allowance down to 10 minutes for this worker only.
+  await query(
+    `UPDATE staff_attendance_user_settings SET break_monthly_minutes = 10 WHERE user_id = $1`,
+    [userId]);
+  await ingest([
+    mkPunch(pin, '2027-02-03 09:00:00'),
+    mkPunch(pin, '2027-02-03 12:00:00', { status: BREAK_OUT }),
+    mkPunch(pin, '2027-02-03 12:30:00', { status: BREAK_IN }),
+  ]);
+
+  const [row] = await breaksOf(userId);
+  assert.equal(row.minutes, 30);
+  assert.equal(row.free_minutes, 10);
+  assert.equal(row.deducted_minutes, 20);
+  assert.equal(Number(row.deduction_amount), 20 * 100);
+});
+
+test('14. an ordinary punch closes a forgotten break, flags it auto_closed and tells the admin',
+  async () => {
+    const userId = await mkStaff({ rate: 100 });
+    const pin = await mkPin(userId);
+    await ingest([
+      mkPunch(pin, '2027-02-04 09:00:00'),
+      mkPunch(pin, '2027-02-04 12:00:00', { status: BREAK_OUT }),
+      // Walked back in and pressed nothing — the common case, not the exception.
+      mkPunch(pin, '2027-02-04 12:45:00', { status: 0 }),
+    ]);
+
+    const [row] = await breaksOf(userId);
+    assert.equal(row.state, 'returned');
+    assert.equal(row.minutes, 45);
+    assert.equal(row.auto_closed, true, 'closed for the worker, not by them');
+
+    const notes = await query(
+      `SELECT * FROM notifications WHERE type = 'attendance_break_auto_closed' AND body_ar LIKE $1`,
+      [`%${TAG}%`]);
+    assert.ok(notes.rows.length >= 1, 'the admin is told when we close a break for someone');
+  });
+
+test('15. a break left open overnight is cut at ITS OWN shift end, not the next day\'s punch',
+  async () => {
+    const userId = await mkStaff({ start: '09:00', end: '22:00', rate: 100 });
+    const pin = await mkPin(userId);
+    await ingest([
+      mkPunch(pin, '2027-02-05 09:00:00'),
+      mkPunch(pin, '2027-02-05 21:00:00', { status: BREAK_OUT }),
+      // Next morning. Closing at THIS punch would bill twelve hours.
+      mkPunch(pin, '2027-02-06 09:00:00'),
+    ]);
+
+    const rows = await breaksOf(userId);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].minutes, 60, '21:00 → the 22:00 shift end, not into the next day');
+    assert.equal(rows[0].auto_closed, true);
+  });
+
+test('16. status 2 as the FIRST punch of the day opens the day instead of a break', async () => {
+  // Rule B5 — staff_attendance_breaks.attendance_id is NOT NULL, so there is no day to hang a
+  // break on. The honest reading is that they arrived.
+  const userId = await mkStaff();
+  const pin = await mkPin(userId);
+  const p = mkPunch(pin, '2027-02-07 09:05:00', { status: BREAK_OUT });
+  const res = await ingest([p]);
+
+  assert.equal(res.derived.created, 1);
+  assert.equal((await breaksOf(userId)).length, 0);
+  const { rows } = await query(
+    `SELECT * FROM staff_attendance_records WHERE user_id = $1 AND work_date = '2027-02-07'`,
+    [userId]);
+  assert.equal(rows.length, 1);
+  assert.equal(new Date(rows[0].check_in_at).getTime(), p.punched_at.getTime());
+});
+
+test('17. status 3 with no open break is just a punch, never an error', async () => {
+  const userId = await mkStaff();
+  const pin = await mkPin(userId);
+  const res = await ingest([
+    mkPunch(pin, '2027-02-08 09:00:00'),
+    mkPunch(pin, '2027-02-08 17:00:00', { status: BREAK_IN }),
+  ]);
+
+  assert.equal(res.rejected, 0);
+  assert.equal((await breaksOf(userId)).length, 0);
+  const { rows } = await query(
+    `SELECT * FROM staff_attendance_records WHERE user_id = $1 AND work_date = '2027-02-08'`,
+    [userId]);
+  assert.equal(new Date(rows[0].check_out_at).getTime(),
+    zonedToUtc('2027-02-08 17:00:00', 'Asia/Baghdad').getTime());
+});
+
+test('18. pressing خروج مؤقت twice does not open a second break', async () => {
+  const userId = await mkStaff();
+  const pin = await mkPin(userId);
+  await ingest([
+    mkPunch(pin, '2027-02-09 09:00:00'),
+    mkPunch(pin, '2027-02-09 12:00:00', { status: BREAK_OUT }),
+    mkPunch(pin, '2027-02-09 12:01:00', { status: BREAK_OUT }),
+    mkPunch(pin, '2027-02-09 12:40:00', { status: BREAK_IN }),
+  ]);
+
+  const rows = await breaksOf(userId);
+  assert.equal(rows.length, 1, 'one break, not two');
+  assert.equal(rows[0].minutes, 40, 'measured from the FIRST press');
 });

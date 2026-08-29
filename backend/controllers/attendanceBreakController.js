@@ -1,11 +1,17 @@
 /**
  * الخروج المؤقت — temporary leave during a shift.
  *
- * Flow: the worker requests → the admin approves → the worker taps «طلعت» when
- * actually leaving (that is when the clock starts) → «رجعت» when back. A worker
- * whose admin never answered can still leave via `without_approval`, which
- * records reality and costs money; the admin can approve it afterwards and the
- * deduction is cancelled.
+ * Flow: the worker taps «طلعت» when leaving (that is when the clock starts) →
+ * «رجعت» when back. On the K40 the same two events are the خروج مؤقت / رجوع
+ * status keys — see lib/attendanceDevice.js.
+ *
+ * ⚠️ THERE IS NO APPROVAL GATE ANY MORE. Owner decision 2026-08-29: a worker
+ * standing at the fingerprint sensor cannot wait for an admin to answer, so the
+ * إذن was removed and الرصيد الشهري became the whole rule — free while the
+ * month's allowance lasts, charged beyond it, approved or not. `approval` and
+ * `left_without_approval` stay as history and are read by nothing that computes
+ * money or blocks an action. Putting the gate back would mean the phone and the
+ * device disagree about whether a worker may leave.
  *
  * All quota and money arithmetic lives in lib/attendanceBreak.js. This file only
  * enforces who may do what, and when.
@@ -191,13 +197,10 @@ async function requestBreak(req, res) {
 
 /**
  * POST /staff/attendance/breaks/:id/leave
- * Body: { without_approval?: boolean }
- * Start the clock. Approved → normal. Not approved → only with an explicit
- * without_approval, which flags the break and makes every minute deductible.
+ * Start the clock. No approval is required — see this file's header.
  */
 async function leaveBreak(req, res) {
   const settings = await staffContext(req.user.id);
-  const withoutApproval = req.body?.without_approval === true;
 
   const started = await tx(async (client) => {
     const { rows } = await client.query(
@@ -212,14 +215,9 @@ async function leaveBreak(req, res) {
     if (row.state !== 'requested') {
       throw httpError(409, 'هذا الطلب مغلق', 'ERR_BREAK_CLOSED');
     }
-    if (row.approval !== 'approved' && !withoutApproval) {
-      throw httpError(
-        409,
-        row.approval === 'rejected' ? 'المدير رفض الطلب' : 'بانتظار موافقة المدير',
-        row.approval === 'rejected' ? 'ERR_BREAK_REJECTED' : 'ERR_BREAK_PENDING'
-      );
-    }
-
+    // No approval check: leaving is the worker's own action, on the phone exactly as it is
+    // at the device. The flag below still records whether an admin had answered, because the
+    // admin screen shows it — it no longer decides anything.
     const unapproved = row.approval !== 'approved';
     const updated = await client.query(
       `UPDATE staff_attendance_breaks
@@ -234,9 +232,10 @@ async function leaveBreak(req, res) {
   });
 
   if (started.left_without_approval) {
+    // Information, not an alarm: the minutes come off the monthly allowance either way.
     await notifyAdmins({
-      title: 'خروج بدون موافقة',
-      body: `${req.user.name} خرج من المحل بدون موافقة — كل دقيقة تُخصم حتى توافق`,
+      title: 'خروج مؤقت',
+      body: `${req.user.name} طلع من المحل — الدقائق تنحسب من رصيده الشهري`,
       link: '/admin/attendance',
     });
   }

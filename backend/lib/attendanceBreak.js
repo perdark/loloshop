@@ -3,15 +3,20 @@
  *
  * THE MONEY RULE LIVES HERE AND NOWHERE ELSE:
  *   the monthly balance always decrements by the FULL real minutes of a break
- *   free     = approved ? min(minutes, remaining_before_this_break) : 0
+ *   free     = min(minutes, remaining_before_this_break)
  *   deducted = minutes - free
  *   amount   = deducted * deduction_per_minute   (frozen on the row at return time)
  *
- * So an approved break inside the allowance is free, an approved break that
- * crosses the allowance costs only the excess minutes, and a break the admin
- * never approved costs every minute. Unapproved minutes still consume the
- * allowance — the balance measures time out of the shop, so skipping the
- * request can never buy extra free time.
+ * So a break inside the allowance is free and a break that crosses it costs only
+ * the excess minutes. THE MONTHLY ALLOWANCE IS THE WHOLE RULE.
+ *
+ * ⚠️ `approval` IS NOT READ HERE AND MUST NOT BE PUT BACK. Owner decision
+ * 2026-08-29: the admin's إذن was removed from الخروج المؤقت when the stamp moved
+ * onto the K40, because a worker standing at the sensor cannot wait for one. The
+ * column stays for history and for what an admin wrote on an old row; the moment
+ * anything in this file branches on it again, two workers with identical minutes
+ * get different salaries for a reason neither of them can see. See
+ * docs/superpowers/specs/2026-08-29-device-break-and-status-punches.md.
  *
  * Because a later admin decision changes how the allowance is spent, any change
  * re-runs the WHOLE month for that worker in chronological order
@@ -66,11 +71,11 @@ function toInt(value) {
 }
 
 /** The rule, as a pure function — everything else here just feeds it. */
-function computeCharge({ minutes, approved, remainingBefore, perMinute }) {
+function computeCharge({ minutes, remainingBefore, perMinute }) {
   const total = toInt(minutes);
   const remaining = toInt(remainingBefore);
   const rate = toInt(perMinute);
-  const freeMinutes = approved ? Math.min(total, remaining) : 0;
+  const freeMinutes = Math.min(total, remaining);
   const deductedMinutes = total - freeMinutes;
   return { freeMinutes, deductedMinutes, amount: deductedMinutes * rate };
 }
@@ -125,7 +130,7 @@ async function syncDeductionTxn(client, row, actorId) {
   }
 
   if (current) {
-    await softDeleteTxn(client, current.id, actorId, 'خروج مؤقت مصرَّح — لا خصم');
+    await softDeleteTxn(client, current.id, actorId, 'خروج مؤقت ضمن الرصيد الشهري — لا خصم');
   }
   return null;
 }
@@ -159,7 +164,6 @@ async function recomputeMonth(client, { userId, monthKey, allowanceMinutes, acto
     const minutes = toInt(row.minutes);
     const charge = computeCharge({
       minutes,
-      approved: row.approval === 'approved',
       remainingBefore: allowance - used,
       perMinute: row.deduction_per_minute,
     });

@@ -164,9 +164,13 @@ test('computeCharge: approved but crossing the allowance charges only the excess
   assert.deepStrictEqual(c, { freeMinutes: 10, deductedMinutes: 20, amount: 20 * RATE });
 });
 
-test('computeCharge: unapproved charges every minute even with allowance left', () => {
-  const c = breaks.computeCharge({ minutes: 30, approved: false, remainingBefore: 600, perMinute: RATE });
-  assert.deepStrictEqual(c, { freeMinutes: 0, deductedMinutes: 30, amount: 30 * RATE });
+test('computeCharge ignores approval entirely — the allowance is the rule', () => {
+  // 2026-08-29: `approved` was REMOVED from this function's signature, so passing it must
+  // change nothing. Both calls below are the same call.
+  const withFlag = breaks.computeCharge({ minutes: 30, approved: false, remainingBefore: 600, perMinute: RATE });
+  const without = breaks.computeCharge({ minutes: 30, remainingBefore: 600, perMinute: RATE });
+  assert.deepStrictEqual(withFlag, { freeMinutes: 30, deductedMinutes: 0, amount: 0 });
+  assert.deepStrictEqual(withFlag, without);
 });
 
 test('monthKeyFor buckets by the shop timezone', () => {
@@ -201,29 +205,46 @@ test('approved break inside the allowance costs nothing', async () => {
   assert.strictEqual(payload.break_balance.remaining_minutes, 577);
 });
 
-test('leaving without approval deducts every minute and writes a salary transaction', async () => {
+test('leaving without an approval costs nothing while the allowance covers it', async () => {
   const user = await mkStaff({ allowance: 600 });
   await mkCheckin(user.id);
   const { id } = await takeBreak(user, { minutes: 30, approved: false, withoutApproval: true });
 
   const row = await breakRow(id);
-  assert.strictEqual(row.left_without_approval, true);
-  assert.strictEqual(row.free_minutes, 0);
-  assert.strictEqual(row.deducted_minutes, 30);
-  assert.strictEqual(Number(row.deduction_amount), 30 * RATE);
+  assert.strictEqual(row.left_without_approval, true, 'still recorded as history');
+  assert.strictEqual(row.free_minutes, 30);
+  assert.strictEqual(row.deducted_minutes, 0);
+  assert.strictEqual(Number(row.deduction_amount), 0);
+  assert.deepStrictEqual(await liveDeduction(user.id), []);
+});
 
+test('an unapproved break beyond the allowance is charged for the EXCESS only', async () => {
+  // The money is not gone — it moved from "did an admin answer" to "is there allowance left".
+  const user = await mkStaff({ allowance: 10 });
+  await mkCheckin(user.id);
+  const { id } = await takeBreak(user, { minutes: 30, approved: false, withoutApproval: true });
+
+  const row = await breakRow(id);
+  assert.strictEqual(row.free_minutes, 10);
+  assert.strictEqual(row.deducted_minutes, 20);
+  assert.strictEqual(Number(row.deduction_amount), 20 * RATE);
   const txns = await liveDeduction(user.id);
   assert.strictEqual(txns.length, 1);
-  assert.strictEqual(Number(txns[0].amount), 30 * RATE);
+  assert.strictEqual(Number(txns[0].amount), 20 * RATE);
   assert.strictEqual(txns[0].source_type, 'attendance_break');
   assert.strictEqual(txns[0].id, row.deduction_transaction_id);
 });
 
-test('approving after the fact cancels the deduction', async () => {
-  const user = await mkStaff({ allowance: 600 });
+test('approving after the fact cancels a deduction the allowance later covers', async () => {
+  // Raising the allowance is now the thing that forgives a charge; the approval itself is a
+  // note. Both are exercised here: charge first (allowance 10 < 30 minutes), then widen it.
+  const user = await mkStaff({ allowance: 10 });
   await mkCheckin(user.id);
   const { id } = await takeBreak(user, { minutes: 30, approved: false, withoutApproval: true });
   assert.strictEqual((await liveDeduction(user.id)).length, 1);
+  await query(
+    `UPDATE staff_attendance_user_settings SET break_monthly_minutes = 600 WHERE user_id = $1`,
+    [user.id]);
 
   const admin = await adminUser();
   const res = mkRes();
@@ -246,7 +267,11 @@ test('approving after the fact cancels the deduction', async () => {
   assert.ok(rows[0].delete_reason_ar);
 });
 
-test('rejecting a returned break keeps the deduction', async () => {
+test('rejecting a returned break costs NOTHING — the allowance is the only rule', async () => {
+  // Owner decision 2026-08-29, when الخروج المؤقت moved onto the K40: the admin's إذن was
+  // removed and the monthly allowance became the whole rule. This test asserted the OPPOSITE
+  // until then (a rejection created the deduction), which is exactly the policy that changed.
+  // Spec: docs/superpowers/specs/2026-08-29-device-break-and-status-punches.md
   const user = await mkStaff({ allowance: 600 });
   await mkCheckin(user.id);
   const { id } = await takeBreak(user, { minutes: 20, approved: true });
@@ -256,9 +281,11 @@ test('rejecting a returned break keeps the deduction', async () => {
   await bc.rejectBreak(mkReq(admin, { params: { id } }), mkRes());
 
   const row = await breakRow(id);
-  assert.strictEqual(row.deducted_minutes, 20);
-  assert.strictEqual(Number(row.deduction_amount), 20 * RATE);
-  assert.strictEqual((await liveDeduction(user.id)).length, 1);
+  assert.strictEqual(row.free_minutes, 20, 'still free — 20 minutes of a 600-minute allowance');
+  assert.strictEqual(row.deducted_minutes, 0);
+  assert.strictEqual(Number(row.deduction_amount), 0);
+  assert.deepStrictEqual(await liveDeduction(user.id), [],
+    'a rejection is a note on the record, not a salary charge');
 });
 
 test('the allowance is spent in chronological order — only the excess is charged', async () => {
@@ -396,26 +423,20 @@ test('the database itself rejects a second open break', async () => {
   await assert.rejects(insert, (err) => err.code === '23505');
 });
 
-test('leaving before approval is refused unless it is explicit', async () => {
+test('leaving needs NO approval and no special flag — the gate is gone', async () => {
+  // This test asserted the opposite until 2026-08-29 (409 ERR_BREAK_PENDING unless the caller
+  // passed without_approval). The gate was removed when the stamp moved to the K40, where a
+  // worker at the sensor has no way to wait for an admin.
   const user = await mkStaff();
   await mkCheckin(user.id);
   const req = mkRes();
   await bc.requestBreak(mkReq(user), req);
   const id = req.body.data.break.id;
 
-  const blocked = mkRes();
-  await bc.leaveBreak(mkReq(user, { params: { id } }), blocked).catch((e) => {
-    blocked.code = e.status;
-    blocked.body = { code: e.code };
-  });
-  assert.strictEqual(blocked.code, 409);
-  assert.strictEqual(blocked.body.code, 'ERR_BREAK_PENDING');
-
   const allowed = mkRes();
-  await bc.leaveBreak(mkReq(user, { params: { id }, body: { without_approval: true } }), allowed);
-  assert.strictEqual(allowed.code, 200);
+  await bc.leaveBreak(mkReq(user, { params: { id } }), allowed);
+  assert.strictEqual(allowed.code, 200, JSON.stringify(allowed.body));
   assert.strictEqual(allowed.body.data.break.state, 'out');
-  assert.strictEqual(allowed.body.data.break.left_without_approval, true);
 });
 
 test('staff exempt from بصمة get no breaks', async () => {

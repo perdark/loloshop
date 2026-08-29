@@ -29,8 +29,13 @@ function clockLabel(minutes: number) {
  *
  * Three states in one place, because they are three steps of one action:
  *   nothing open  → «خروج مؤقت» opens the request form
- *   requested     → waiting for the admin, with the «خرجت بدون موافقة» escape hatch
+ *   requested     → ready to leave; «طلعت الآن» starts the clock
  *   out           → live timer + «رجعت»
+ *
+ * ⚠️ NO APPROVAL STATE. Owner decision 2026-08-29: the admin's إذن was removed when the stamp
+ * moved onto the K40 — a worker at the sensor cannot wait for an answer — and الرصيد الشهري
+ * became the whole rule. The screen must not say «بانتظار موافقة المدير» for something no
+ * longer waiting on anyone; `approval` is history the admin screen still shows.
  */
 export function StaffBreakControl({
   balance,
@@ -49,7 +54,7 @@ export function StaffBreakControl({
   busy: boolean;
   deductionPerMinute: number;
   onRequest: (input: { reasonAr: string; requestedMinutes: number | null }) => void;
-  onStart: (breakId: string, withoutApproval: boolean) => void;
+  onStart: (breakId: string) => void;
   onEnd: (breakId: string) => void;
   onCancel: (breakId: string) => void;
   compact?: boolean;
@@ -65,8 +70,6 @@ export function StaffBreakControl({
 
   const isOut = activeBreak?.state === "out";
   const isWaiting = activeBreak?.state === "requested";
-  const approved = activeBreak?.approval === "approved";
-  const rejected = activeBreak?.approval === "rejected";
   const leftAt = activeBreak?.leftAt ?? null;
 
   useEffect(() => {
@@ -86,10 +89,8 @@ export function StaffBreakControl({
   const usedPct = balance.monthlyMinutes
     ? Math.min(100, Math.round((balance.usedMinutes / balance.monthlyMinutes) * 100))
     : 100;
-  // What the minutes currently outside will cost if this break is never approved.
-  const liveRisk = isOut
-    ? Math.max(0, elapsed - (approved ? remaining : 0)) * deductionPerMinute
-    : 0;
+  // What the minutes currently outside will cost: only what runs past the monthly allowance.
+  const liveRisk = isOut ? Math.max(0, elapsed - remaining) * deductionPerMinute : 0;
 
   function submitRequest() {
     onRequest({ reasonAr: reason.trim(), requestedMinutes });
@@ -111,13 +112,9 @@ export function StaffBreakControl({
               أنت خارج المحل — {clockLabel(elapsed)}
             </p>
             <p className="mt-0.5 text-xs text-ink-soft">
-              {activeBreak.leftWithoutApproval
-                ? liveRisk > 0
-                  ? `بدون موافقة · الخصم حتى الآن ${formatIQD(liveRisk)}`
-                  : "بدون موافقة — كل دقيقة تُخصم حتى يوافق المدير"
-                : liveRisk > 0
-                  ? `تجاوزت رصيدك · الخصم حتى الآن ${formatIQD(liveRisk)}`
-                  : `مصرَّح · بقي من رصيدك ${minutesLabel(Math.max(0, remaining - elapsed))}`}
+              {liveRisk > 0
+                ? `تجاوزت رصيدك · الخصم حتى الآن ${formatIQD(liveRisk)}`
+                : `بقي من رصيدك ${minutesLabel(Math.max(0, remaining - elapsed))}`}
             </p>
           </div>
           <Button type="button" onClick={() => onEnd(activeBreak.id)} loading={busy} disabled={busy} size="sm">
@@ -140,13 +137,7 @@ export function StaffBreakControl({
         className={`rounded-xl border border-orange-ink/25 bg-surface/75 p-3 ${className}`}
         aria-label="طلب خروج مؤقت"
       >
-        <p className="text-sm font-bold text-ink">
-          {rejected
-            ? "المدير رفض طلب الخروج"
-            : approved
-              ? "وافق المدير — اضغط «طلعت» عند مغادرتك"
-              : "بانتظار موافقة المدير…"}
-        </p>
+        <p className="text-sm font-bold text-ink">اضغط «طلعت» عند مغادرتك</p>
         {activeBreak.requestedMinutes ? (
           <p className="mt-0.5 text-xs text-ink-soft">
             طلبت {minutesLabel(activeBreak.requestedMinutes)}
@@ -158,27 +149,15 @@ export function StaffBreakControl({
         )}
 
         <div className="mt-3 flex flex-wrap gap-2">
-          {approved ? (
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => onStart(activeBreak.id, false)}
-              loading={busy}
-              disabled={busy}
-            >
-              طلعت الآن
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              size="sm"
-              variant="danger"
-              onClick={() => onStart(activeBreak.id, true)}
-              disabled={busy}
-            >
-              خرجت بدون موافقة
-            </Button>
-          )}
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => onStart(activeBreak.id)}
+            loading={busy}
+            disabled={busy}
+          >
+            طلعت الآن
+          </Button>
           <Button
             type="button"
             size="sm"
@@ -189,12 +168,10 @@ export function StaffBreakControl({
             إلغاء الطلب
           </Button>
         </div>
-        {!approved && (
-          <p className="mt-2 text-xs font-semibold text-danger">
-            الخروج بدون موافقة يُخصم من راتبك ({formatIQD(deductionPerMinute)} للدقيقة) حتى يوافق
-            المدير.
-          </p>
-        )}
+        <p className="mt-2 text-xs text-ink-soft">
+          الدقائق تنحسب من رصيدك الشهري، وما يزيد عن الرصيد ينخصم ({formatIQD(deductionPerMinute)}{" "}
+          للدقيقة).
+        </p>
       </div>
     );
   }

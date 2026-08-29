@@ -50,6 +50,21 @@ router.use(
   })
 );
 
+// ─── Bringing a real device up ────────────────────────────────────────────────────────────
+// Off by default: the device polls every 10s, so this is ~8,600 lines/day in production. Set
+// ICLOCK_DEBUG=1 while commissioning a unit — a handshake otherwise logs NOTHING, so silence
+// in the log is not evidence the device never called.
+if (process.env.ICLOCK_DEBUG === '1') {
+  router.use((req, res, next) => {
+    const body = typeof req.body === 'string' ? req.body : '';
+    console.log(
+      `[iclock:debug] ${req.method} ${req.originalUrl} from ${cleanIp(req)} ` +
+      `len=${body.length}${body ? ` body=${JSON.stringify(body.slice(0, 400))}` : ''}`
+    );
+    next();
+  });
+}
+
 function cleanIp(req) {
   const raw = String(req.ip || req.socket?.remoteAddress || '').split(',')[0].trim();
   return raw.startsWith('::ffff:') ? raw.slice(7) : raw;

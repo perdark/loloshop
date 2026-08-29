@@ -158,10 +158,33 @@ app.use((err, req, res, next) => {
 const port = parseInt(process.env.PORT || '4000', 10);
 const server = app.listen(port, () => console.log(`LoloShop API on :${port}`));
 
+// ─── The device port ─────────────────────────────────────────────────────────────────────
+// The fingerprint device dials in from the internet, so its port is the ONLY one this app
+// ever exposes publicly without TLS in front of it. It therefore carries the /iclock router
+// and NOTHING else: a request for /api/auth/login on this port reaches a 404, not the API.
+// Opening the main port (4000) to the internet instead would publish every endpoint the shop
+// has — logins and tokens included — in plaintext, outside Caddy. Do not "simplify" the two
+// listeners into one.
+//
+// Off unless DEVICE_PORT is set, so nothing changes for a machine that has no device.
+const devicePort = parseInt(process.env.DEVICE_PORT || '0', 10);
+let deviceServer = null;
+if (devicePort) {
+  const deviceApp = express();
+  deviceApp.disable('x-powered-by');
+  deviceApp.use('/iclock', require('./routes/iclock'));
+  // Anything else on this port is not the device. An empty 404 tells a scanner nothing.
+  deviceApp.use((req, res) => res.status(404).type('text/plain').send(''));
+  deviceServer = deviceApp.listen(devicePort, () =>
+    console.log(`LoloShop device endpoint on :${devicePort} (/iclock only)`)
+  );
+}
+
 // Graceful shutdown — on PM2 reload/deploy, stop accepting new connections and let
 // in-flight requests (and SSE streams) finish instead of being killed mid-write.
 function shutdown(signal) {
   console.log(`${signal} received — closing server…`);
+  if (deviceServer) deviceServer.close();
   server.close(() => {
     console.log('Server closed.');
     process.exit(0);

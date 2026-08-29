@@ -118,10 +118,10 @@ export function StaffAttendancePanel({
       onRequest={(input) =>
         runBreak(() => requestBreak(input), "أُرسل طلب الخروج إلى المدير")
       }
-      onStart={(id, withoutApproval) =>
+      onStart={(id) =>
         runBreak(
-          () => startBreak(id, withoutApproval),
-          withoutApproval ? "سُجّل خروجك بدون موافقة" : "بدأ وقت خروجك"
+          () => startBreak(id),
+          "بدأ وقت خروجك"
         )
       }
       onEnd={(id) => runBreak(() => endBreak(id), "أهلاً برجوعك")}
@@ -159,7 +159,7 @@ export function StaffAttendancePanel({
               onRequest={(input) =>
                 runBreak(() => requestBreak(input), "أُرسل طلب الخروج إلى المدير")
               }
-              onStart={(id, withoutApproval) => runBreak(() => startBreak(id, withoutApproval), "تم")}
+              onStart={(id) => runBreak(() => startBreak(id), "تم")}
               onEnd={(id) => runBreak(() => endBreak(id), "أهلاً برجوعك")}
               onCancel={(id) => runBreak(() => cancelBreakRequest(id), "أُلغي الطلب")}
             />

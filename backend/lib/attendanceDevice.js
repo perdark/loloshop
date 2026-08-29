@@ -20,12 +20,23 @@
 // it reads them directly here rather than importing a controller — the same "a lib must not
 // import a controller" rule that moved localParts into lib/shopTime.js.
 const schedule = require('./staffSchedule');
+const breaks = require('./attendanceBreak');
 const { localParts, DEFAULT_TZ } = require('./shopTime');
+const { zonedToUtc } = require('./iclockProtocol');
+
+// ─── The status key the worker pressed ───────────────────────────────────────────────────
+// ZKTeco's own numbering, third column of an ATTLOG line. ONLY 2 and 3 are special: every
+// other value — including one this firmware has never sent — falls through to the ordinary
+// first-in/last-out derivation, which is the forgiving path and must stay the default. A
+// worker who presses no key at all still gets a correct day, and that is most of them.
+const STATUS_BREAK_OUT = 2; // خروج مؤقت
+const STATUS_BREAK_IN = 3;  // رجوع
 
 const REASON_UNMAPPED = 'رقم الجهاز غير مرتبط بأي موظف';
 const REASON_OVERRIDDEN = 'اليوم بحالة معدَّلة من الإدارة، ما ينلمس';
 const REASON_NOT_REQUIRED = 'الموظف معفى من شرط البصمة';
 const REASON_BETWEEN = 'بصمة وقعت بين وقتي الدخول والخروج المسجلين';
+const REASON_BREAK_OPEN = 'ضغط خروج مؤقت مرتين — الاستراحة مفتوحة أصلاً';
 
 /**
  * The subset of staff_attendance_settings + a per-user staff_attendance_user_settings override
@@ -46,7 +57,7 @@ async function loadPunchSettings(client, userId) {
   }
   const row = base.rows[0];
   const { rows } = await client.query(
-    `SELECT start_time, end_time, grace_minutes, deduction_per_minute,
+    `SELECT start_time, end_time, grace_minutes, deduction_per_minute, break_monthly_minutes,
             COALESCE(attendance_required, TRUE) AS attendance_required
        FROM staff_attendance_user_settings
       WHERE user_id = $1`,
@@ -62,6 +73,10 @@ async function loadPunchSettings(client, userId) {
     end_time: o.end_time,
     grace_minutes: o.grace_minutes,
     deduction_per_minute: o.deduction_per_minute,
+    // NULL here means "no personal allowance" and must fall back to the shop's, not to 0 —
+    // the same resolution attendanceController.loadEffectiveSettings does for this column.
+    break_monthly_minutes:
+      o.break_monthly_minutes == null ? row.break_monthly_minutes : o.break_monthly_minutes,
     attendance_required: o.attendance_required,
     is_user_override: true,
   };
@@ -85,6 +100,111 @@ async function markPunch(client, punchId, { userId = null, attendanceId = null, 
 }
 
 /**
+ * A DATE column as 'YYYY-MM-DD'.
+ *
+ * ⚠️ NOT `toISOString().slice(0, 10)`. node-postgres parses a DATE into a JS Date at LOCAL
+ * midnight, so in Baghdad (UTC+3) toISOString() reports the PREVIOUS day — which made every
+ * same-day break look like a cross-day one and clamp to zero minutes. Caught by tests 14/15;
+ * do not "simplify" this back to an ISO slice.
+ */
+function dateOnlyLocal(value) {
+  if (!value) return null;
+  if (typeof value === 'string') return value.slice(0, 10);
+  const d = new Date(value);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** The break this worker has open right now — 'out' only; a phone 'requested' row is separate. */
+async function openOutBreak(client, userId) {
+  const { rows } = await client.query(
+    `SELECT * FROM staff_attendance_breaks
+      WHERE user_id = $1 AND state = 'out'
+      ORDER BY left_at DESC NULLS LAST
+      LIMIT 1
+      FOR UPDATE`,
+    [userId]
+  );
+  return rows[0] || null;
+}
+
+/** Today's record for a resolved shift date, locked — breaks hang off it and it must exist. */
+async function recordForShift(client, userId, workDate) {
+  const { rows } = await client.query(
+    `SELECT * FROM staff_attendance_records WHERE user_id = $1 AND work_date = $2 FOR UPDATE`,
+    [userId, workDate]
+  );
+  return rows[0] || null;
+}
+
+/**
+ * The instant a given work_date's shift ENDS, in the shop's timezone — the cut-off rule B4
+ * closes a forgotten break at.
+ *
+ * ⚠️ `notBefore` is not defensive tidiness. A shift that ended before the worker even left
+ * (they stamped خروج مؤقت after closing time) would otherwise produce a negative span, and
+ * elapsedMinutes floors that at 0 — a break silently worth nothing. Clamping to the moment
+ * they left records a real, if minimal, break instead of erasing it.
+ */
+function shiftEndInstant(dateStr, { week, settings, timeZone, notBefore }) {
+  const day = schedule.shiftForDate(dateStr, { week, settings });
+  const startMin = schedule.timeToMinutes(day.start_time);
+  const endMin = schedule.timeToMinutes(day.end_time);
+  // An end at or before the start means the shift runs past midnight into the NEXT date.
+  const dayOffset = endMin <= startMin ? 1 : 0;
+  const base = zonedToUtc(`${dateStr} ${String(day.end_time).slice(0, 5)}:00`, timeZone);
+  const end = new Date(base.getTime() + dayOffset * 24 * 60 * 60 * 1000);
+  const floor = new Date(notBefore);
+  return end > floor ? end : floor;
+}
+
+/**
+ * Close a break and re-price the worker's whole month.
+ *
+ * ⚠️ `at` is NOT always the punch's own time. A break still open when the worker punches on a
+ * LATER work_date is closed at the shift end of ITS OWN day (rule B4): the alternative bills a
+ * forgotten رجوع for the whole night, which is a salary charge nobody can defend and which the
+ * worker discovers on payday.
+ */
+async function closeBreak(client, breakRow, { at, settings, autoClosed }) {
+  const finished = await breaks.finishBreak(client, breakRow, {
+    returnedAt: at,
+    perMinute: settings.deduction_per_minute,
+    autoClosed,
+  });
+  if (!finished) return null;
+  await breaks.recomputeMonth(client, {
+    userId: breakRow.user_id,
+    monthKey: finished.month_key,
+    allowanceMinutes: breaks.effectiveAllowance(settings),
+    actorId: null,
+  });
+  return finished;
+}
+
+/**
+ * The admin is told when a break was closed for the worker rather than by them. Deliberately
+ * one row per auto-close and not deduped: each one is a specific worker on a specific day, and
+ * the point is that a human decides whether those minutes were real.
+ */
+async function notifyAutoClosedBreak(client, { userId, minutes, workDate }) {
+  const { rows } = await client.query(`SELECT name FROM users WHERE id = $1`, [userId]);
+  const name = rows[0]?.name || 'موظف';
+  const day = dateOnlyLocal(workDate);
+  await client.query(
+    `INSERT INTO notifications (user_id, type, title_ar, body_ar, link)
+     SELECT u.id, 'attendance_break_auto_closed', $1, $2, '/admin/attendance'
+       FROM users u
+      WHERE u.role = 'admin' AND u.deleted_at IS NULL`,
+    [
+      'خروج مؤقت أُقفل تلقائياً',
+      `${name} بصم خروج مؤقت وما بصم رجوع بتاريخ ${day}. حسبناها ${minutes} دقيقة وأقفلناها — `
+        + 'راجعها إذا المدة مو صحيحة.',
+    ]
+  );
+}
+
+/**
  * Apply one stored punch_raw row to staff_attendance_records. `punch` must carry at least
  * `{ id, device_pin, punched_at }` — the shape of a punch_raw row (what ingestPunches passes
  * right after INSERT, and what a re-derivation of previously-stored punches, e.g. the admin
@@ -92,7 +212,7 @@ async function markPunch(client, punchId, { userId = null, attendanceId = null, 
  *
  * Returns which of the five things happened — see module header.
  */
-async function applyPunch(client, punch) {
+async function applyPunch(client, punch, stats = null) {
   const userId = await findUserForPin(client, punch.device_pin);
   if (!userId) {
     await markPunch(client, punch.id, { ignoredReason: REASON_UNMAPPED });
@@ -122,6 +242,86 @@ async function applyPunch(client, punch) {
   const lateMinutes = schedule.lateMinutesFor(shift, shift.minutes_now, settings.grace_minutes);
   const deduction = lateMinutes * Number(settings.deduction_per_minute || 0);
   const status = lateMinutes > 0 ? 'late' : 'present';
+
+  // ─── The status key, if the worker pressed one ─────────────────────────────────────────
+  const punchStatus = punch.raw_status == null ? null : Number(punch.raw_status);
+  const openBreak = await openOutBreak(client, userId);
+
+  if (punchStatus === STATUS_BREAK_OUT) {
+    const day = await recordForShift(client, userId, shift.date);
+    // Rule B5 — no day to hang a break on (staff_attendance_breaks.attendance_id is NOT NULL).
+    // This is the worker whose FIRST touch of the day was the break key, and the honest
+    // reading is that they arrived: fall through and let it open the day normally.
+    if (day && day.status !== 'overridden' && !openBreak) {
+      const requested = await client.query(
+        `SELECT * FROM staff_attendance_breaks
+          WHERE user_id = $1 AND state = 'requested'
+          ORDER BY requested_at DESC LIMIT 1 FOR UPDATE`,
+        [userId]
+      );
+      if (requested.rows.length) {
+        // They asked on the phone and then stamped out at the device — same break, not two.
+        await client.query(
+          `UPDATE staff_attendance_breaks
+              SET state = 'out', left_at = $2, attendance_id = $3, work_date = $4,
+                  month_key = $5, updated_at = NOW()
+            WHERE id = $1`,
+          [requested.rows[0].id, punchedAt, day.id, shift.date,
+           breaks.monthKeyFor(punchedAt, timeZone)]
+        );
+        await markPunch(client, punch.id, { userId, attendanceId: day.id });
+        return 'break_out';
+      }
+      await client.query(
+        `INSERT INTO staff_attendance_breaks
+           (user_id, attendance_id, work_date, month_key, requested_at, left_at, state, approval)
+         VALUES ($1, $2, $3, $4, $5, $5, 'out', 'approved')`,
+        [userId, day.id, shift.date, breaks.monthKeyFor(punchedAt, timeZone), punchedAt]
+      );
+      await markPunch(client, punch.id, { userId, attendanceId: day.id });
+      return 'break_out';
+    }
+    if (day && openBreak) {
+      // Pressed the key twice. The break is already running; nothing to change.
+      await markPunch(client, punch.id, { userId, attendanceId: day.id, ignoredReason: REASON_BREAK_OPEN });
+      return 'ignored';
+    }
+    if (day && day.status === 'overridden') {
+      await markPunch(client, punch.id, { userId, attendanceId: day.id, ignoredReason: REASON_OVERRIDDEN });
+      return 'ignored';
+    }
+    // else: falls through to the ordinary derivation below.
+  }
+
+  if (punchStatus === STATUS_BREAK_IN && openBreak) {
+    const finished = await closeBreak(client, openBreak, {
+      at: punchedAt, settings, autoClosed: false,
+    });
+    await markPunch(client, punch.id, { userId, attendanceId: openBreak.attendance_id });
+    return finished ? 'break_in' : 'ignored';
+  }
+  // Rule B6 — a رجوع with no open break is just a punch. Falling through loses nothing.
+
+  // Rule B3 — ANY other punch while a break is open closes it. This is the worker who walked
+  // back in and pressed nothing, which is the common case rather than the exception.
+  if (openBreak && punchStatus !== STATUS_BREAK_OUT) {
+    // Rule B4 — a punch belonging to a LATER day closes the break at ITS OWN day's shift end,
+    // never at the new punch's time.
+    const breakDate = dateOnlyLocal(openBreak.work_date);
+    let closeAt = punchedAt;
+    if (breakDate !== shift.date) {
+      closeAt = shiftEndInstant(breakDate, { week, settings, timeZone, notBefore: openBreak.left_at });
+    }
+    const finished = await closeBreak(client, openBreak, {
+      at: closeAt, settings, autoClosed: true,
+    });
+    if (finished) {
+      if (stats) stats.break_auto_closed = (stats.break_auto_closed || 0) + 1;
+      await notifyAutoClosedBreak(client, {
+        userId, minutes: finished.minutes, workDate: finished.work_date,
+      });
+    }
+  }
 
   // Locks the row (if any) for the rest of this punch's handling — safe to hold inside the
   // caller's transaction, released at COMMIT/ROLLBACK like any other row lock.
@@ -234,7 +434,10 @@ async function ingestPunches(client, deviceSn, punches = [], rejects = []) {
   let stored = 0;
   let duplicate = 0;
   let rejected = 0;
-  const derived = { created: 0, extended: 0, moved_in: 0, ignored: 0, unmapped: 0 };
+  const derived = {
+    created: 0, extended: 0, moved_in: 0, ignored: 0, unmapped: 0,
+    break_out: 0, break_in: 0, break_auto_closed: 0,
+  };
 
   for (const r of rejects || []) {
     await client.query(
@@ -267,7 +470,7 @@ async function ingestPunches(client, deviceSn, punches = [], rejects = []) {
         duplicate += 1;
       } else {
         stored += 1;
-        const action = await applyPunch(client, { ...punch, id: rows[0].id });
+        const action = await applyPunch(client, { ...punch, id: rows[0].id }, derived);
         derived[action] = (derived[action] || 0) + 1;
       }
       await client.query('RELEASE SAVEPOINT punch_ingest_sp');
@@ -299,4 +502,4 @@ async function allocatePin(client) {
   return pin;
 }
 
-module.exports = { ingestPunches, applyPunch, allocatePin };
+module.exports = { ingestPunches, applyPunch, allocatePin, STATUS_BREAK_OUT, STATUS_BREAK_IN };

@@ -1536,16 +1536,15 @@ export async function requestBreak(input: {
 }
 
 /**
- * Actually leave — this is when the clock starts. `withoutApproval` records a
- * break the admin never approved, where every minute is deductible.
+ * Actually leave — this is when the clock starts.
+ *
+ * No approval argument: the admin's إذن was removed on 2026-08-29 when الخروج المؤقت moved
+ * onto the K40, and the monthly allowance became the whole rule.
  */
-export async function startBreak(
-  breakId: string,
-  withoutApproval = false
-): Promise<MyAttendanceToday> {
+export async function startBreak(breakId: string): Promise<MyAttendanceToday> {
   const { data } = await api.post<{ data: ApiAttendancePayload }>(
     `/staff/attendance/breaks/${breakId}/leave`,
-    { without_approval: withoutApproval }
+    {}
   );
   return mapAttendancePayload(data.data);
 }

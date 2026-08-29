@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   correctBreak,
-  decideBreak,
   getAttendanceCalendar,
   getAttendanceRecords,
   getAttendanceSettings,
@@ -131,8 +130,11 @@ export default function AdminAttendancePage() {
   const breakMonth = calendarMonth;
   // everything still waiting on a decision, including breaks already taken and
   // charged — approving those is what cancels the deduction
-  const pendingBreaks = useMemo(
-    () => breaks.filter((b) => b.approval === "pending"),
+  // ⚠️ NOT «بانتظار قرارك». The admin's إذن was removed from الخروج المؤقت on 2026-08-29 when
+  // the stamp moved onto the K40 — nothing waits on a decision any more. What IS actionable is
+  // who is outside the shop right now.
+  const openBreaks = useMemo(
+    () => breaks.filter((b) => b.state === "out"),
     [breaks]
   );
 
@@ -152,20 +154,6 @@ export default function AdminAttendancePage() {
   useEffect(() => {
     loadBreaks();
   }, [loadBreaks]);
-
-  async function decide(row: StaffBreak, decision: "approve" | "reject") {
-    setBreakBusyId(row.id);
-    try {
-      await decideBreak(row.id, decision);
-      toast.success(decision === "approve" ? "تمت الموافقة" : "تم الرفض");
-      // a decision re-prices the whole month, so both views are refetched
-      await loadBreaks();
-    } catch (e) {
-      toast.error(getApiErrorMessage(e, "تعذر تنفيذ القرار"));
-    } finally {
-      setBreakBusyId(null);
-    }
-  }
 
   async function saveCorrection() {
     if (!correcting) return;
@@ -402,7 +390,7 @@ export default function AdminAttendancePage() {
               />
               <p className="mt-1 text-xs text-muted">
                 = {durationLabel(settings.breakMonthlyMinutes)} لكل موظف شهرياً. الدقائق المصرَّحة
-                داخل الرصيد مجانية؛ ما بعدها وأي خروج بدون موافقة يُخصم بمبلغ الدقيقة أعلاه.
+                داخل الرصيد مجانية، وما يزيد عنه يُخصم بمبلغ الدقيقة أعلاه.
               </p>
             </div>
           </div>
@@ -609,8 +597,8 @@ export default function AdminAttendancePage() {
           <div>
             <h2 className="font-display-ar text-base font-bold text-ink">الخروج المؤقت</h2>
             <p className="mt-1 text-sm text-ink-soft">
-              طلبات الخروج خلال الدوام ورصيد كل موظف لشهر {breakMonth}. الدقائق المصرَّحة داخل
-              الرصيد مجانية؛ ما بعدها وأي خروج بدون موافقة يُخصم من الراتب.
+              الخروج خلال الدوام ورصيد كل موظف لشهر {breakMonth}. الدقائق داخل الرصيد الشهري
+              مجانية، وما يزيد عنه يُخصم — بدون حاجة لموافقة.
             </p>
           </div>
           <Button variant="ghost" size="sm" onClick={loadBreaks}>
@@ -618,57 +606,26 @@ export default function AdminAttendancePage() {
           </Button>
         </div>
 
-        {pendingBreaks.length > 0 && (
+        {openBreaks.length > 0 && (
           <div className="mb-5 space-y-2">
-            <h3 className="text-sm font-bold text-ink">
-              بانتظار قرارك ({pendingBreaks.length})
-            </h3>
-            {pendingBreaks.map((row) => (
+            <h3 className="text-sm font-bold text-ink">خارج المحل الآن ({openBreaks.length})</h3>
+            {openBreaks.map((row) => (
               <div
                 key={row.id}
-                className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 ${
-                  row.leftWithoutApproval
-                    ? "border-danger/35 bg-danger/5"
-                    : "border-orange-ink/25 bg-peach/30"
-                }`}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-orange-ink/25 bg-peach/30 p-3"
               >
                 <div className="min-w-0">
-                  <p className="font-bold text-ink">
-                    {row.staffName || "—"}
-                    {row.leftWithoutApproval && (
-                      <span className="ms-2 rounded-full border border-danger/30 bg-surface px-2 py-0.5 text-[11px] font-bold text-danger">
-                        خرج بدون موافقة
-                      </span>
-                    )}
-                  </p>
+                  <p className="font-bold text-ink">{row.staffName || "—"}</p>
                   <p className="mt-0.5 text-xs text-ink-soft">
-                    {row.state === "out"
-                      ? `خارج المحل الآن — ${durationLabel(row.openMinutes)}`
-                      : row.state === "returned"
-                        ? `خرج ${durationLabel(row.minutes)} · خصم ${formatIQD(row.deductionAmount)}`
-                        : "لم يخرج بعد"}
-                    {row.requestedMinutes ? ` · طلب ${durationLabel(row.requestedMinutes)}` : ""}
+                    {`خارج المحل منذ ${durationLabel(row.openMinutes)}`}
                     {row.reasonAr ? ` · ${row.reasonAr}` : ""}
                   </p>
                 </div>
-                <div className="flex gap-2">
-                  <Button
-                    size="sm"
-                    onClick={() => decide(row, "approve")}
-                    loading={breakBusyId === row.id}
-                    disabled={breakBusyId === row.id}
-                  >
-                    {row.state === "returned" ? "أوافق وألغي الخصم" : "أوافق"}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    onClick={() => decide(row, "reject")}
-                    disabled={breakBusyId === row.id}
-                  >
-                    أرفض
-                  </Button>
-                </div>
+                {row.openTooLong && (
+                  <span className="rounded-full border border-danger/30 bg-surface px-2 py-0.5 text-[11px] font-bold text-danger">
+                    مضى وقت طويل
+                  </span>
+                )}
               </div>
             ))}
           </div>
@@ -763,21 +720,17 @@ export default function AdminAttendancePage() {
                     <td className="px-4 py-3 text-xs">
                       <span
                         className={
-                          row.approval === "approved"
-                            ? "font-bold text-emerald-700"
-                            : row.approval === "rejected"
-                              ? "font-bold text-danger"
-                              : "font-bold text-orange-ink"
+                          row.state === "out"
+                            ? "font-bold text-orange-ink"
+                            : "font-bold text-emerald-700"
                         }
                       >
-                        {row.approval === "approved"
-                          ? "مصرَّح"
-                          : row.approval === "rejected"
-                            ? "مرفوض"
-                            : "بانتظار الموافقة"}
+                        {row.state === "out" ? "خارج الآن" : "رجع"}
                       </span>
-                      {row.leftWithoutApproval && (
-                        <span className="block text-[11px] text-danger">خرج بدون موافقة</span>
+                      {row.autoClosed && (
+                        <span className="block text-[11px] text-danger">
+                          ما بصم رجوع — أقفلناها له
+                        </span>
                       )}
                     </td>
                     <td
@@ -794,26 +747,6 @@ export default function AdminAttendancePage() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap gap-2">
-                        {row.approval !== "approved" && (
-                          <Button
-                            size="sm"
-                            onClick={() => decide(row, "approve")}
-                            loading={breakBusyId === row.id}
-                            disabled={breakBusyId === row.id}
-                          >
-                            أوافق
-                          </Button>
-                        )}
-                        {row.approval !== "rejected" && row.state === "returned" && (
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            onClick={() => decide(row, "reject")}
-                            disabled={breakBusyId === row.id}
-                          >
-                            أرفض
-                          </Button>
-                        )}
                         {row.state !== "requested" && (
                           <Button
                             size="sm"
