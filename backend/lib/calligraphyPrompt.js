@@ -5,33 +5,37 @@
 // approved. The student's own sentence stays on the order line where it belongs.
 const { styleClause } = require('./calligraphyStyles');
 
-// ⚠️ NEVER ASK THIS MODEL FOR DIACRITICS. «masterful diacritics» used to sit in the line
-// below, and it is the whole of the owner's «الخط زين بس مو زين» (2026-09-14). Measured live
-// against `google/gemini-3.1-flash-image` with the same five names on the same day:
-//   · WITH the old wording — 0 of 5 lines clean. Every name came back vocalised
-//     («مُصَطَفَى عَلِي», «دِيَّالَى» with a shadda that does not belong in the word at all),
-//     and the harakat dragged STRAY GLYPHS in with them: a floating «ص» under مصطفى, a «ء»
-//     dropped inside علي, an extra «مُ» beside حوم, a second «س» under قسم. The model draws
-//     marks at letter weight, so on a sash those become stitched specks nobody ordered.
-//   · WITHOUT it — 5 of 5 clean, correctly spelled, bare. Same model, same price, same
-//     ~16s. The sheet still cropped 5/5 through lib/sheetCrop.js.
-// A student's name on a graduation sash is never vocalised. Asking for «masterful» anything
-// invites the model to decorate, and decoration here means wrong letters.
+// ⚠️ OWNER RULING 2026-09-15: THE DIACRITICS STAY. DO NOT REMOVE «masterful diacritics» AGAIN.
+// `7a7e5ee` (2026-09-14) took that phrase out to stop the vocalised names and the stray glyphs
+// that ride along with them. It worked — measured again today, the prompt without it returns
+// 5/5 bare, correctly spelled names. But it also flattened the hand, and the owner's verdict on
+// the result was «هذا خط عادي»: a graduation sash is a keepsake, and a typeset-looking name is
+// not what the shop sells. `7a7e5ee` is therefore REVERTED here, deliberately, with the cost
+// known and accepted: plates come back vocalised (مُصَطفى, زَيْنَب سُلَيمان) and occasionally
+// carry a stray mark, and the shop absorbs that rather than stitch a font.
 //
-// ⚠️ AND THE NIB CLAUSE IS LOAD-BEARING WITH IT. Removing the diacritics ask alone also
-// removed the model's cue to press the pen — the first no-harakat sheet came back thin and
-// wiry, which is worse for embroidery than it looks on screen (a hairline stroke has nothing
-// for the digitizer to fill). The explicit "heavy pressure / never thin" wording below is
-// what puts the weight back; the two changes ship together and should be reverted together.
+// ⚠️ THIS IS A TASTE DECISION THAT ONLY THE OWNER CAN MAKE — it is not a bug waiting to be
+// found. Eight prompt variants were measured against `google/gemini-3.1-flash-image` on
+// 2026-09-15, five names each, and the tradeoff held in every one of them: the bare rule moved
+// late (0/5 bare), shortened and early (3/5), repeated at both ends (0/5), the hand named with
+// honorifics (0/5), an al-Baghdadi/ijazah framing (0/5), an embroidery-stencil justification
+// (0/5), and `google/gemini-3-pro-image`, which additionally stamped a fake calligrapher's SEAL
+// on every line. The ONE wording that produced bare names AND a heavier hand was deleting the
+// ornament clause entirely — and the owner rejected that output too.
+//   · In this model «masterful Thuluth» and «no harakat» are ANTI-CORRELATED, because the
+//     specimens it learned from are vocalised. Asking for one asks for the other. No amount of
+//     prohibition separates them; naming the marks to forbid them makes the model draw MORE.
+//   · So do not re-open this as a prompt-engineering problem. The next real move is a different
+//     tool — a licensed Thuluth OpenType face rendered server-side, or the shop's own DST
+//     reference set — both of which give a correct bare name deterministically and for free.
+// If a future session is tempted to strip the diacritics again, the owner has now asked for
+// them TWICE. Ask before touching this line.
+
 const BASE = [
   'Elegant Arabic Thuluth calligraphy, pure black ink on a PURE FLAT WHITE (#FFFFFF) background.',
   'The background must be plain solid white only — no paper texture, no grain, no cream or beige tint,',
-  'no gradient, no shadow, no off-white. Written with a WIDE broad-nib reed pen held with heavy',
-  'pressure — THICK, BOLD, confident strokes with strong thick/thin contrast. The letters must be',
-  'substantial and heavy, never thin, faint, wiry or hairline. Balanced spacing.',
-  'Write every word BARE with NO diacritics at all — no harakat, no fatha, no damma, no kasra,',
-  'no sukun, no shadda, no tanwin, no small marks above or below any letter. Only the letters',
-  'themselves and their own required dots.',
+  'no gradient, no shadow, no off-white. Broad-nib pen with strong thick/thin contrast, masterful',
+  'diacritics, balanced spacing.',
 ].join(' ');
 
 const NEG = 'No underlines, no quotation marks, no frames, no borders, no boxes, no numbering, no Latin text, no watermark.';
@@ -87,7 +91,7 @@ function buildSheetPrompt(items, variant = 'front', style = null) {
     `Write each of the following ${normalized.length} Arabic names as its own separate centered line,`,
     'stacked vertically top to bottom, and SPREAD THEM OUT to fill the whole height of the image.',
     'CRITICAL — line separation: leave a VERY LARGE empty white gap between every consecutive line,',
-    'at least TWICE the height of the text itself. Each name (including all its dots and',
+    'at least TWICE the height of the text itself. Each name (including all its diacritics, dots and',
     'tall letters) must sit completely alone with wide empty margins above and below it — no part of',
     'any name may come near, touch or overlap the line above or below it. The vertical gap BETWEEN',
     'names must be clearly much bigger than the gaps inside a single name, so every line can be cleanly',
