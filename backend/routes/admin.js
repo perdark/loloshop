@@ -28,7 +28,8 @@ router.post('/custom-order/uploads/image', imageUploadLimit, imageUpload.single(
 router.get('/custom-order/students-search', require('../controllers/orderEditController').studentsSearch);
 router.patch('/orders/:id/cost', c.updateOrderCost);
 
-// «التكاليف والربح الحقيقي» — the cost model (migration 113) and the P&L built on it.
+// «الربح والتكاليف» — the cost model (migration 113) and «الربح لكل بكج» (migration 115):
+// since 2026-09-27 /costs/pnl is packages × the admin's net per package, not the cost model.
 const costs = require('../controllers/costController');
 router.get('/costs/model', costs.getModel);
 router.get('/costs/pnl', costs.pnl);
@@ -42,6 +43,7 @@ router.post('/costs/expenses', costs.createExpense);
 router.patch('/costs/expenses/:id', costs.updateExpense);
 router.delete('/costs/expenses/:id', costs.deleteExpense);
 router.patch('/costs/settings', costs.updateSettings);
+router.patch('/costs/package-profit', costs.updatePackageProfit);
 router.delete('/orders/:id', c.deleteOrder);
 router.patch('/checkout-groups/:id', c.updateCheckoutGroup);
 router.get('/reps-overview', c.repsOverview);

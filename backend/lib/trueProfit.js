@@ -1,5 +1,10 @@
 // backend/lib/trueProfit.js — «الربح الحقيقي»: shop income minus EVERYTHING it cost.
 //
+// ⚠️ SINCE 2026-09-27 THIS IS NOT THE PROFIT ANY SCREEN SHOWS. The owner switched profit to
+// packages × a fixed net per package (lib/packageProfit.js, migration 115). This file stays for
+// the console's per-product material estimate (`per_product`) and the cost tabs' settings; do
+// not route a «ربح» / «صافي» figure back through `net` without an owner decision.
+//
 // Before 2026-09-26 no screen subtracted anything from دخل المحل. The inputs existed in five
 // separate places and were never put in one sentence; this file is that sentence:
 //
@@ -398,4 +403,4 @@ async function computePnl({ from, to, now = new Date() } = {}) {
   };
 }
 
-module.exports = { computePnl, resolveRange, currentMonth, monthList, loadSettings, pieceMaterialSql, DEFAULT_SETTINGS };
+module.exports = { computePnl, resolveRange, currentMonth, monthList, monthOf, loadSettings, pieceMaterialSql, DEFAULT_SETTINGS };

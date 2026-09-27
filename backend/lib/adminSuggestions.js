@@ -32,9 +32,6 @@ const presence = require('./staffPresence');
 // would silently reclassify a deleted rep's whole cohort as retail. (`orders.wholesaler_id`
 // does not exist at all — the first draft of this file assumed it did.)
 const { liveSql } = require('./counts');
-const trueProfit = require('./trueProfit');
-
-const fmtIQD = (n) => `${Number(n || 0).toLocaleString('en-US')} دينار`;
 
 /**
  * severity: 'urgent' | 'attention' | 'info' — drives colour only, never behaviour.
@@ -176,43 +173,11 @@ async function build(now = new Date()) {
     console.error('suggestion deadlines block failed:', e.message);
   }
 
-  // ── 4. THE TRUE PROFIT — and what still makes it a guess ───────────────────────────────
-  // Replaced 2026-09-26. This used to nag about retail orders with no per-order cost, but the
-  // net no longer comes from per-order costs: it comes from the cost model (/admin/costs,
-  // lib/trueProfit.js). So the two things worth a card are «this month is losing money» and
-  // «N of the numbers behind it are still estimates».
-  try {
-    const r = await trueProfit.computePnl({ now });
-    const m = r.months[r.months.length - 1];
-    if (m && m.income.shop_income > 0 && m.net < 0) {
-      out.push(
-        item(
-          'month_losing',
-          'urgent',
-          'الشهر الحالي خسران لحد الآن',
-          `دخل المحل ${fmtIQD(m.income.shop_income)} والتكاليف ${fmtIQD(m.total_costs)}`,
-          '/admin/costs',
-          'شكد الربح الحقيقي هذا الشهر؟'
-        )
-      );
-    }
-    const c = r.confidence;
-    const guesses = (c.items_total - c.items_confirmed) + (c.expenses_total - c.expenses_confirmed);
-    if (guesses > 0) {
-      out.push(
-        item(
-          'costs_unconfirmed',
-          'info',
-          `${guesses} بند تكلفة بعده تقديري`,
-          'الربح الحقيقي محسوب بأسعار تقريبية — أكّدها حتى يصير الرقم حقيقي',
-          '/admin/costs',
-          'شكد الربح الحقيقي آخر ٣ أشهر؟'
-        )
-      );
-    }
-  } catch (e) {
-    console.error('suggestion true-profit block failed:', e.message);
-  }
+  // ── 4. (no profit card) ──────────────────────────────────────────────────────────────────
+  // Removed 2026-09-27 with the owner's switch to «الربح لكل بكج» (lib/packageProfit.js):
+  // profit is packages × a fixed, non-negative net per package, so «this month is losing money»
+  // can no longer be true, and «N cost items are still estimates» no longer touches the profit
+  // at all. Do not bring either card back on top of that model — both would be false alarms.
 
   // ── 5. STALLED PIECES ────────────────────────────────────────────────────────────────────
   try {

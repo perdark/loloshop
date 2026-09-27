@@ -31,6 +31,7 @@ const {
 
 const presence = require('./staffPresence');
 const trueProfit = require('./trueProfit');
+const packageProfit = require('./packageProfit');
 // «2026/8/30» — the console's one date format. See lib/shopTime.js.
 const { fmtShopDate } = require('./shopTime');
 
@@ -74,11 +75,11 @@ const METRICS = {
         `إجمالي اللي دفعه الطلاب: ${fmtIQD(m.gross_collected)}`,
         `عدد الطلبات: ${m.orders}`,
       ];
-      // دخل المحل is income, never profit. Since 2026-09-26 the net lives in ONE place —
-      // lib/trueProfit.js via the `true_profit` metric — so this metric points there instead
-      // of improvising a subtraction the /admin/costs page would disagree with.
+      // دخل المحل is income, never profit. Since 2026-09-27 the profit lives in ONE place —
+      // lib/packageProfit.js via the `true_profit` metric (packages × the admin's net per
+      // package) — so this metric points there instead of improvising a figure of its own.
       facts.push(
-        'دخل المحل إيراد مو ربح — صافي الربح بعد المواد والرواتب والمصاريف والخسائر يطلع من «الربح الحقيقي»'
+        'دخل المحل إيراد مو ربح — الربح يُحسب بعدد البكجات × صافي كل بكج، من «الربح لكل بكج»'
       );
       return { label: `آخر ${d} يوم`, facts };
     },
@@ -386,10 +387,12 @@ const METRICS = {
   },
 
   true_profit: {
-    desc: 'الربح الحقيقي: دخل المحل ناقص المواد وأجور الورشة والرواتب والمصاريف والخسائر والذكاء الاصطناعي، شهرياً، مع أرباح كل منتج وتنبيهات التكاليف الناقصة (params: days — 30 = الشهر الحالي، 90 = آخر ٣ أشهر)',
+    desc: 'الربح: عدد البكجات × صافي كل بكج اللي يحدده المدير (المفرد، طقم الممثل العادي، طقم الممثل الملكي)، شهرياً، مع عدد طلبات الممثلين الناقصة اللي ما تدخل بالربح (params: days — 30 = الشهر الحالي، 90 = آخر ٣ أشهر)',
     params: ['days'],
-    // The ONLY net-profit answer the assistant has. Everything comes from lib/trueProfit.js —
-    // the same function /admin/costs renders — so the console and the page agree to the dinar.
+    // The ONLY profit answer the assistant has. Owner decision 2026-09-27: profit = packages ×
+    // a fixed net per package (lib/packageProfit.js) — the same function /admin/costs and the
+    // dashboard card render, so the three agree to the dinar. It is NOT income minus the cost
+    // model any more, and it is not «تقريبي».
     // The console router passes `days`, never `months` — so derive it («آخر ٣ أشهر» → 90 days → 3).
     run: async ({ months, days }) => {
       const fromDays = days ? Math.ceil(clampDays(days) / 30) : null;
@@ -398,38 +401,47 @@ const METRICS = {
       const [y, m] = current.split('-').map(Number);
       const start = new Date(Date.UTC(y, m - n, 1));
       const from = `${start.getUTCFullYear()}-${String(start.getUTCMonth() + 1).padStart(2, '0')}`;
-      const r = await trueProfit.computePnl({ from, to: current });
+      const r = await packageProfit.computePackageProfit({ from, to: current });
       const t = r.total;
+      const line = (label, k) =>
+        `${label}: ${t.counts[k]} × ${fmtIQD(r.rates[k])} = ${fmtIQD(t.profit[k])}`;
       const facts = [
-        `الفترة: ${r.from} إلى ${r.to}${t.partial ? ' (الشهر الحالي لحد اليوم)' : ''}`,
-        `دخل المحل: ${fmtIQD(t.income.shop_income)}`,
-        `مواد الإنتاج (تقديري): ${fmtIQD(t.costs.materials)}`,
-        `أجور الورشة بالقطعة: ${fmtIQD(t.costs.workshop_wages)}`,
-        `رواتب الموظفين: ${fmtIQD(t.costs.salaries)}`,
-        `مصاريف شهرية ثابتة: ${fmtIQD(t.costs.fixed_expenses)}`,
-        `مصاريف لمرة واحدة: ${fmtIQD(t.costs.one_off_expenses)}`,
-        `خسائر: ${fmtIQD(t.costs.losses)}`,
-        `الذكاء الاصطناعي: ${fmtIQD(t.costs.ai)} (${r.ai_usd}$)`,
-        `مجموع التكاليف: ${fmtIQD(t.total_costs)}`,
-        `صافي الربح التقريبي: ${fmtIQD(t.net)}${t.margin_pct == null ? '' : ` (${t.margin_pct}% من دخل المحل)`}`,
-        `ربح الممثلين (مو إلنا، للعلم): ${fmtIQD(t.income.rep_margin)}`,
+        `الفترة: ${r.from} إلى ${r.to}${t.in_progress ? ' (الشهر الحالي لحد اليوم)' : ''}`,
+        'طريقة الحساب: عدد البكجات × صافي كل بكج اللي يحدده المدير — مو من التكاليف',
+        line('بكجات المفرد (طلاب بدون ممثل)', 'retail'),
+        line('أطقم كاملة عن طريق ممثل — عادي', 'rep_normal'),
+        line('أطقم كاملة عن طريق ممثل — ملكي', 'rep_royal'),
+        `الربح: ${fmtIQD(t.total)}`,
       ];
+      if (t.counts.rep_partial > 0) {
+        facts.push(`طلبات ممثل ناقصة (مو طقم كامل): ${t.counts.rep_partial} — ما محسوبة بالربح`);
+      }
       if (r.months.length > 1) {
         for (const mo of r.months) {
-          facts.push(`${mo.month}: دخل ${fmtIQD(mo.income.shop_income)}، تكاليف ${fmtIQD(mo.total_costs)}، صافي ${fmtIQD(mo.net)}`);
+          facts.push(
+            `${mo.month}: مفرد ${mo.counts.retail}، عادي ${mo.counts.rep_normal}، ملكي ${mo.counts.rep_royal}` +
+            `${mo.counts.rep_partial ? `، ناقصة ${mo.counts.rep_partial}` : ''} — الربح ${fmtIQD(mo.total)}`
+          );
         }
       }
-      const byMargin = r.per_product.filter((p) => p.pieces >= 5);
-      for (const p of byMargin.slice(0, 3)) {
-        facts.push(`من أكثر المنتجات مساهمة: ${p.name_ar} — ${p.pieces} قطعة، دخل القطعة ${fmtIQD(p.income_per_piece)}، موادها ${fmtIQD(p.material_cost_per_piece)}`);
+      // Context only: the material-cost ESTIMATE per product from the cost model. It does not
+      // feed the profit above, and it is never called صافي.
+      try {
+        const pnl = await trueProfit.computePnl({ from, to: current });
+        const note = '(تقدير مواد للعلم، ما يدخل بالربح)';
+        const byMargin = pnl.per_product.filter((p) => p.pieces >= 5);
+        for (const p of byMargin.slice(0, 3)) {
+          facts.push(`${note} من أكثر المنتجات مساهمة: ${p.name_ar} — ${p.pieces} قطعة، دخل القطعة ${fmtIQD(p.income_per_piece)}، موادها ${fmtIQD(p.material_cost_per_piece)}`);
+        }
+        const weak = [...byMargin].sort((a, b) =>
+          (a.income_per_piece - a.material_cost_per_piece) - (b.income_per_piece - b.material_cost_per_piece)).slice(0, 2);
+        for (const p of weak) {
+          facts.push(`${note} أضعف هامش: ${p.name_ar} — دخل القطعة ${fmtIQD(p.income_per_piece)}، موادها ${fmtIQD(p.material_cost_per_piece)}`);
+        }
+      } catch (e) {
+        console.error('true_profit per-product context failed:', e.message);
       }
-      const weak = [...byMargin].sort((a, b) =>
-        (a.income_per_piece - a.material_cost_per_piece) - (b.income_per_piece - b.material_cost_per_piece)).slice(0, 2);
-      for (const p of weak) {
-        facts.push(`أضعف هامش: ${p.name_ar} — دخل القطعة ${fmtIQD(p.income_per_piece)}، موادها ${fmtIQD(p.material_cost_per_piece)}`);
-      }
-      for (const w of r.warnings) facts.push(`تنبيه: ${w.text_ar}`);
-      return { label: `الربح الحقيقي — ${r.from} إلى ${r.to}`, facts };
+      return { label: `الربح لكل بكج — ${r.from} إلى ${r.to}`, facts, range: { from: r.from, to: r.to } };
     },
   },
 

@@ -1,12 +1,18 @@
-// backend/controllers/costController.js — /admin/costs: the cost model's editor + «الربح الحقيقي».
+// backend/controllers/costController.js — /admin/costs: the cost model's editor + «الربح لكل بكج».
 //
 // Every row here is the admin's to add, edit and delete (owner, 2026-09-26: «كلشي خليه قابل
 // للتعديل او الاضافة او الحذف»). The only thing the server insists on is that numbers are
 // numbers: an IQD amount is a non-negative integer, a recipe quantity is a positive decimal.
 // Full reasoning for the model lives in db/migrations/113_cost_model.sql and lib/trueProfit.js.
+//
+// ⚠️ SINCE 2026-09-27 THE COST MODEL NO LONGER FEEDS THE PROFIT (owner decision). The profit
+// report (`pnl`) is packages × the admin's net per package — lib/packageProfit.js, migration 115.
+// The items / recipes / expenses below stay editable for the record and for the console's
+// per-product material estimate, and nothing else.
 
 const { query } = require('../lib/db');
-const { computePnl, loadSettings, DEFAULT_SETTINGS } = require('../lib/trueProfit');
+const { loadSettings, DEFAULT_SETTINGS } = require('../lib/trueProfit');
+const packageProfit = require('../lib/packageProfit');
 
 const CATEGORIES = ['material', 'embroidery', 'press', 'packaging', 'operating', 'other'];
 const PRODUCT_TYPES = ['sash', 'robe', 'cap', 'shawl'];
@@ -324,15 +330,24 @@ async function updateSettings(req, res) {
   res.json({ settings: next });
 }
 
-// ── the P&L ────────────────────────────────────────────────────────────────
+// ── the profit: packages × net per package ─────────────────────────────────
 
+/** GET /admin/costs/pnl?from=YYYY-MM&to=YYYY-MM — counts per unit, the nets, and the total. */
 async function pnl(req, res) {
   try {
-    res.json(await computePnl({ from: req.query.from, to: req.query.to }));
+    res.json(await packageProfit.computePackageProfit({ from: req.query.from, to: req.query.to }));
   } catch (e) {
     if (e.status === 400) return bad(res, e.message, e.code);
     throw e;
   }
+}
+
+/** PATCH /admin/costs/package-profit — all three nets, every save. */
+async function updatePackageProfit(req, res) {
+  const { error, rates } = packageProfit.parseRates(req.body);
+  if (error) return bad(res, error);
+  await packageProfit.saveRates(rates);
+  res.json({ rates });
 }
 
 module.exports = {
@@ -342,4 +357,5 @@ module.exports = {
   createExpense, updateExpense, deleteExpense,
   updateSettings,
   pnl,
+  updatePackageProfit,
 };

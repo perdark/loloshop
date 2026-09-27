@@ -314,6 +314,38 @@ embroiderer's actual daily work is zone ticks, which never wrote to `staff_activ
 }
 ```
 
+### GET `/admin/costs/pnl?from=YYYY-MM&to=YYYY-MM` — «الربح لكل بكج»
+Owner decision 2026-09-27: profit = packages sold × the admin's net per package
+(`backend/lib/packageProfit.js`). Shop months (Asia/Baghdad), clamped to 2026-06 … the current
+month; a bad month is a 400 `ERR_BAD_MONTH` / `ERR_BAD_RANGE`. Units anchor on the SASH row
+(`billableOrderSql`): `retail` = retail sash · `rep_normal` / `rep_royal` = rep «طقم كامل» sash
+by «نوع الوشاح» · `rep_partial` = rep bundles that are not a full set (counted, never priced).
+No `{ data }` envelope, like the rest of `/admin/costs/*`.
+```json
+{
+  "from": "2026-08", "to": "2026-08",
+  "rates": { "retail": 12000, "rep_normal": 5000, "rep_royal": 7000 },
+  "months": [{
+    "month": "2026-08", "in_progress": false,
+    "counts": { "retail": 617, "rep_normal": 4, "rep_royal": 81, "rep_partial": 7 },
+    "profit": { "retail": 7404000, "rep_normal": 20000, "rep_royal": 567000 },
+    "total": 7991000
+  }],
+  "total": { "month": "total", "in_progress": false, "counts": { ... }, "profit": { ... }, "total": 7991000 }
+}
+```
+
+### PATCH `/admin/costs/package-profit`
+Saves all three nets (`site_settings.package_profit`, migration 115). Every key is required;
+each must be a whole, non-negative number of IQD (≤ 1,000,000,000) — otherwise 400
+`ERR_VALIDATION` and nothing is written.
+```json
+// req
+{ "retail": 12000, "rep_normal": 5000, "rep_royal": 7000 }
+// res 200
+{ "rates": { "retail": 12000, "rep_normal": 5000, "rep_royal": 7000 } }
+```
+
 ---
 
 ## Payroll (role=admin or staff — self-service)

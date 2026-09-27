@@ -2493,3 +2493,11 @@ BEGIN
 
   INSERT INTO site_settings (key, value) VALUES ('cost_model_seeded', to_jsonb(now()::text));
 END $$;
+
+-- Migration 115: «الربح لكل بكج» — the admin's net per package (owner, 2026-09-27). Profit is
+-- packages sold × these nets (backend/lib/packageProfit.js), no longer income minus the cost
+-- model above. ⚠️ Deliberately OUTSIDE the cost_model_seeded block (it returns early on prod),
+-- and ON CONFLICT DO NOTHING so a deploy never overwrites what the admin typed.
+INSERT INTO site_settings (key, value)
+VALUES ('package_profit', '{"retail": 12000, "rep_normal": 5000, "rep_royal": 7000}'::jsonb)
+ON CONFLICT (key) DO NOTHING;
