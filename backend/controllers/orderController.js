@@ -830,7 +830,9 @@ async function configurePackage(req, res) {
   }
 
   const st = await query(
-    `SELECT id, gender, status, wholesaler_id FROM students WHERE user_id = $1`, [req.user.id]
+    `SELECT s.id, s.gender, s.status, s.wholesaler_id, u.name, u.phone
+     FROM students s JOIN users u ON u.id = s.user_id WHERE s.user_id = $1`,
+    [req.user.id]
   );
   if (!st.rows.length) {
     return res.status(404).json({ error: 'حساب الطالب غير موجود', code: 'ERR_NOT_FOUND' });
@@ -890,6 +892,33 @@ async function configurePackage(req, res) {
   };
 
   const orderIds = await tx(async (client) => {
+    // ONE package = ONE checkout group, stamped on all three pieces — the way lib/fullSetOrder.js
+    // and configureFullSet already do. Until 2026-09-27 this path wrote none, so counts.bundleKey
+    // fell back to each row's own id: every piece of a باقة counted as its own set on /admin/costs
+    // (38 "sets" in August against 14 real packages), and «طلباتي» / the ready notification judged
+    // the قبعة alone. Migration 114 grouped the rows written before this.
+    // ⚠️ Reuse is scoped to this student's live PACKAGE pieces, deliberately narrower than
+    // fullSetOrder's "latest group on any design-less order": a retail student can also hold an
+    // admin custom order in a group of its own, and the package must never fold into it. A reused
+    // group is not rewritten — it may be a طقم intake (address, event date, deposit) and this
+    // endpoint has no form to overwrite it with.
+    const prevGroup = await client.query(
+      `SELECT cg.id FROM checkout_groups cg
+       JOIN orders o ON o.checkout_group_id = cg.id
+       WHERE o.student_id = $1 AND o.package_id IS NOT NULL AND o.design_id IS NULL
+         AND o.status <> 'cancelled'
+       ORDER BY cg.created_at DESC LIMIT 1`,
+      [student.id]
+    );
+    let cgId = prevGroup.rows[0]?.id;
+    if (!cgId) {
+      const cg = await client.query(
+        `INSERT INTO checkout_groups (customer_name, phone_primary) VALUES ($1, $2) RETURNING id`,
+        [student.name, student.phone ?? '']
+      );
+      cgId = cg.rows[0].id;
+    }
+
     const ids = {};
     for (const [prodId, price] of Object.entries(productPrices)) {
       const existing = await client.query(
@@ -910,15 +939,18 @@ async function configurePackage(req, res) {
         oid = existing.rows[0].id;
         preservedPlates = await capturePlates(client, oid);
         await client.query(
-          `UPDATE orders SET price = $1, batch_id = $2, package_id = $3, status = $4, needs_pressing = $5 WHERE id = $6`,
-          [price, resolvedBatchId, package_id, pkgStatus, pkgNeedsPressing, oid]
+          `UPDATE orders SET price = $1, batch_id = $2, package_id = $3, status = $4, needs_pressing = $5,
+             checkout_group_id = $6
+           WHERE id = $7`,
+          [price, resolvedBatchId, package_id, pkgStatus, pkgNeedsPressing, cgId, oid]
         );
         await client.query(`DELETE FROM order_items WHERE order_id = $1`, [oid]);
       } else {
         const o = await client.query(
-          `INSERT INTO orders (student_id, product_id, batch_id, package_id, price, status, needs_pressing)
-           VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-          [student.id, prodId, resolvedBatchId, package_id, price, pkgStatus, pkgNeedsPressing]
+          `INSERT INTO orders (student_id, product_id, batch_id, package_id, checkout_group_id,
+                               price, status, needs_pressing)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+          [student.id, prodId, resolvedBatchId, package_id, cgId, price, pkgStatus, pkgNeedsPressing]
         );
         oid = o.rows[0].id;
       }

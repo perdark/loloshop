@@ -1319,6 +1319,14 @@ longer stranded on a branch · the laptop's loose credentials are filed in
 
 ## 🤔 OPEN DECISIONS + NEXT MOVES
 
+- **📦 `fix/package-checkout-group` IS READY AND UNMERGED (2026-09-27).** A retail باقة's three
+  pieces now share one `checkout_group_id`, so /admin/costs counts packages in real sets (August
+  38 → 14). ⚠️ **Migration 114 is NOT in `db/schema.sql` on purpose and the deploy will NOT run
+  it** — after merging, run it once by hand from `backend/`:
+  `npm run migrate:file ../db/migrations/114_retail_package_checkout_groups.sql`. Its NOTICE
+  prints the undo `batch_id`. Why it must never be copied into schema.sql is in its header.
+  Migration **112** is claimed by an untracked file in the main checkout — do not reuse it.
+
 - **💰 «التكاليف والربح الحقيقي» (`/admin/costs`) — 2026-09-26, migration 113.** The seeded prices
   are ESTIMATES (`confirmed=false`) waiting for the owner/admin to correct. ⚠️ The seed is guarded
   by the `site_settings` marker `cost_model_seeded`, NOT by ON CONFLICT — delete that marker and the
