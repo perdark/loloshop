@@ -1319,6 +1319,14 @@ longer stranded on a branch · the laptop's loose credentials are filed in
 
 ## 🤔 OPEN DECISIONS + NEXT MOVES
 
+- **📦 PROFIT IS PACKAGES × A FIXED NET (owner, 2026-09-27, migration 115, `feat/package-profit`).**
+  `lib/packageProfit.js` is the ONLY profit now: retail 12,000 · rep «عادي» set 5,000 · rep
+  «ملكي» set 7,000, editable at `/admin/costs` (`site_settings.package_profit`). Rep orders that
+  are not a full set earn 0 and are COUNTED — never drop that count. The cost model below no
+  longer feeds any «ربح»/«صافي»; do not wire `trueProfit.net` back into a screen. ⚠️ The seed in
+  `schema.sql` sits OUTSIDE 113's `cost_model_seeded` block on purpose (that block returns early
+  on prod). ⚠️ «ناقصة» is decided per BUNDLE across months — a per-month count double-counts
+  sets whose robe/cap were written the month after the sash (3 in Aug 2026).
 - **💰 «التكاليف والربح الحقيقي» (`/admin/costs`) — 2026-09-26, migration 113.** The seeded prices
   are ESTIMATES (`confirmed=false`) waiting for the owner/admin to correct. ⚠️ The seed is guarded
   by the `site_settings` marker `cost_model_seeded`, NOT by ON CONFLICT — delete that marker and the
