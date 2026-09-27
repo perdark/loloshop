@@ -1,11 +1,13 @@
 "use client";
 
 /**
- * «التكاليف والربح الحقيقي» — the owner's own words were «الربح مو حقيقي» (the dashboard's
- * profit is fake): «دخل المحل» there has never had materials, workshop wages, salaries or
- * losses subtracted from it. This page is where the admin builds that cost model — every
- * cost item, every recipe line, every expense is addable, editable and deletable, on
- * purpose — and reads the resulting real net profit on the first tab.
+ * «الربح والتكاليف». The first tab is «الربح لكل بكج» — owner decision 2026-09-27: profit is
+ * the number of packages sold × a fixed net per package the admin sets there.
+ *
+ * The other three tabs are the cost model built on 2026-09-26 (every cost item, recipe line and
+ * expense addable, editable and deletable, on purpose). It is kept for the record but NO LONGER
+ * feeds the profit — the line above those tabs says so, so nobody edits a price expecting the
+ * profit to move.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -22,7 +24,7 @@ import { ExpensesTab } from "@/components/admin/costs/ExpensesTab";
 type Tab = "pnl" | "items" | "recipes" | "expenses";
 
 const TABS: [Tab, string][] = [
-  ["pnl", "الربح الحقيقي"],
+  ["pnl", "الربح لكل بكج"],
   ["items", "بنود التكلفة"],
   ["recipes", "وصفة كل منتج"],
   ["expenses", "المصاريف والخسائر"],
@@ -54,8 +56,8 @@ export default function AdminCostsPage() {
   return (
     <div dir="rtl" lang="ar">
       <PageHeader
-        title="التكاليف والربح الحقيقي"
-        subtitle="مواد الإنتاج والأجور والرواتب والمصاريف — والصافي الحقيقي بعد خصمها كلها"
+        title="الربح والتكاليف"
+        subtitle="الربح = عدد البكجات × صافي كل بكج — والتكاليف والمصاريف للمتابعة"
         backHref="/admin"
       />
 
@@ -77,6 +79,12 @@ export default function AdminCostsPage() {
           </button>
         ))}
       </div>
+
+      {tab !== "pnl" && (
+        <p className="mb-4 rounded-xl border border-line bg-surface-sink px-4 py-2.5 text-xs leading-relaxed text-ink-soft">
+          هذي البنود للمتابعة بس — ما تدخل بحساب الربح. الربح يُحسب من «الربح لكل بكج».
+        </p>
+      )}
 
       {tab === "pnl" ? (
         // Tab 1 fetches its own report per month range — it does not depend on `model`, so it

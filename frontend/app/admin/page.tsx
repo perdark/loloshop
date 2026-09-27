@@ -24,7 +24,7 @@ import { MoneyRevealTrigger } from "@/components/MoneyRevealTrigger";
 import { setMoneyGate } from "@/lib/money-gate";
 import { CalculationDetails } from "@/components/admin/CalculationDetails";
 import { Count } from "@/components/ui/Count";
-import { getCostPnl, type Pnl } from "@/lib/costs";
+import { getPackageProfit, type PackageProfit } from "@/lib/costs";
 
 const DashboardCharts = dynamic(
   () =>
@@ -96,23 +96,25 @@ function Figure({
   );
 }
 
-/* «صافي الربح التقريبي — هذا الشهر»: the dashboard's own money row never subtracted a
-   single cost, so it was never a profit figure (see `retailCostMissing` below). This card
-   pulls the ONE number from the real cost model (`/admin/costs`) and links straight there.
-   It fetches independently of the rest of the dashboard's `load()` — a failure here (the
-   model has no data yet, or the endpoint is still being built) must never take the whole
-   dashboard down with it, so it swallows its own error into a quiet inline message. */
+/* «الربح — هذا الشهر»: owner decision 2026-09-27 — profit is the number of packages sold ×
+   a fixed net per package the admin sets on /admin/costs («الربح لكل بكج»). No longer an
+   estimate built from the cost model, so no «تقريبي» badge. Rep orders that are not a full set
+   earn nothing but are counted, and named here when there are any, so they never vanish.
+   It fetches independently of the rest of the dashboard's `load()` — a failure here must never
+   take the whole dashboard down with it, so it swallows its own error into a quiet message. */
 function TrueProfitCard({ showMoney }: { showMoney: boolean }) {
-  const [pnl, setPnl] = useState<Pnl | null>(null);
+  const [report, setReport] = useState<PackageProfit | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     const now = new Date();
     const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-    getCostPnl(month, month)
-      .then(setPnl)
+    getPackageProfit(month, month)
+      .then(setReport)
       .catch(() => setFailed(true));
   }, []);
+
+  const c = report?.total.counts;
 
   return (
     <Link
@@ -120,36 +122,34 @@ function TrueProfitCard({ showMoney }: { showMoney: boolean }) {
       className="mt-4 block rounded-2xl border border-ink/10 bg-surface px-5 py-4 transition-colors hover:border-orange/40"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="text-sm font-semibold text-ink">صافي الربح التقريبي — هذا الشهر</p>
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-ink">الربح — هذا الشهر</p>
           {failed ? (
             <p className="mt-1 text-xs text-[var(--shop-muted)]">
-              تعذر تحميل رقم الربح الحقيقي الآن — افتح صفحة التكاليف مباشرة.
+              تعذر تحميل رقم الربح الآن — افتح صفحة الربح والتكاليف مباشرة.
             </p>
-          ) : pnl ? (
-            <p className="mt-1 text-xs text-[var(--shop-muted)]">
-              بعد خصم المواد والأجور والرواتب والمصاريف · التكاليف الكلية{" "}
-              <MoneyMask show={showMoney} placeholder="••••">
-                <Money amount={pnl.total.total_costs} />
-              </MoneyMask>
-            </p>
+          ) : c ? (
+            <>
+              <p className="mt-1 text-xs text-[var(--shop-muted)]">
+                {toArabicDigits(c.retail)} بكج مفرد · {toArabicDigits(c.rep_normal)} طقم ممثل عادي ·{" "}
+                {toArabicDigits(c.rep_royal)} طقم ممثل ملكي
+              </p>
+              {c.rep_partial > 0 && (
+                <p className="mt-1 text-xs font-medium text-amber-800">
+                  {toArabicDigits(c.rep_partial)} طلبات ممثل ناقصة — ما محسوبة بالربح
+                </p>
+              )}
+            </>
           ) : (
             <p className="mt-1 text-xs text-[var(--shop-muted)]">جارٍ التحميل…</p>
           )}
         </div>
-        {pnl && (
-          <div className="text-end">
-            <p
-              className={`text-2xl font-bold tabular-nums ${pnl.total.net >= 0 ? "text-green-700" : "text-danger"}`}
-            >
-              <MoneyMask show={showMoney} placeholder="••••">
-                <Money amount={pnl.total.net} />
-              </MoneyMask>
-            </p>
-            <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900">
-              تقديري
-            </span>
-          </div>
+        {report && (
+          <p className="text-2xl font-bold tabular-nums text-green-700">
+            <MoneyMask show={showMoney} placeholder="••••">
+              <Money amount={report.total.total} />
+            </MoneyMask>
+          </p>
         )}
       </div>
     </Link>
@@ -562,9 +562,8 @@ export default function AdminDashboardPage() {
         <Figure label="طلبات محتسبة" value={`${toArabicDigits(money.orders)} طلب`} />
       </dl>
 
-      {/* The REAL number — «دخل المحل» above is revenue, never profit, because nothing in
-          it has ever had materials/wages/salaries/expenses subtracted. This card is that
-          subtraction, pulled from the cost model on /admin/costs. */}
+      {/* The PROFIT — «دخل المحل» above is revenue, never profit. Since 2026-09-27 the profit
+          is packages × the admin's net per package («الربح لكل بكج» on /admin/costs). */}
       <TrueProfitCard showMoney={showMoney} />
 
       {/* The representatives' money — collected through the shop, but not the shop's.
@@ -602,16 +601,15 @@ export default function AdminDashboardPage() {
       </section>
       )}
 
-      {/* Honest gap, not a warning: this row is revenue, not profit, until real costs are
-          entered. It used to say net profit "cannot be computed" — it now can, on the cost
-          model page, so it points there instead of implying the number is out of reach. */}
+      {/* Honest gap, not a warning: this row is revenue, not profit. The profit is packages ×
+          the admin's net per package (2026-09-27), so it points there instead of implying the
+          number is out of reach. */}
       {retailCostMissing && (
         <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-900">
           لم تُدخل تكلفة إنتاج لأي طلب تجزئة (٠ من {toArabicDigits(money.retailPieces)} قطعة)، لذلك
-          «مبيعات التجزئة» إيراد وليس ربحاً هنا. صافي الربح الحقيقي — بعد خصم المواد والأجور
-          والرواتب والمصاريف — يُحسب في{" "}
+          «مبيعات التجزئة» إيراد وليس ربحاً هنا. الربح — عدد البكجات × صافي كل بكج — يُحسب في{" "}
           <Link href="/admin/costs" className="font-semibold underline underline-offset-2">
-            صفحة التكاليف والربح الحقيقي
+            صفحة الربح والتكاليف
           </Link>
           .
         </p>
@@ -628,12 +626,12 @@ export default function AdminDashboardPage() {
           <p>مبيعات التجزئة = ما يدفعه الطالب للمحل مباشرة (بدون ممثل).</p>
           <p>ربح الممثلين = ما دفعه الطلاب للممثلين − حصة الإدارة. هذا المبلغ يبقى عند الممثل.</p>
           <p>
-            صافي ربح المحل الحقيقي = دخل المحل − (المواد + أجور الورشة + الرواتب + المصاريف +
-            الخسائر). لا يظهر في هذه الصفحة — احسبه من{" "}
+            الربح = عدد البكجات × صافي كل بكج (المفرد، طقم الممثل العادي، طقم الممثل الملكي) —
+            الصافي يحدده المدير في{" "}
             <Link href="/admin/costs" className="font-semibold underline underline-offset-2">
-              صفحة التكاليف والربح الحقيقي
+              صفحة الربح والتكاليف
             </Link>
-            .
+            . طلبات الممثلين الناقصة (مو طقم كامل) تنعد بس ما تنحسب بالربح.
           </p>
           <p>عدد الطلبات / الباقات = كل طلب منفرد مرة، وكل مجموعة شراء مرتبطة مرة واحدة مهما كان عدد قطعها.</p>
         </div>
@@ -895,10 +893,9 @@ export default function AdminDashboardPage() {
               يساوي دخل المحل.
             </p>
             <p className="mt-2">
-              هذا الرقم دخل وليس صافي ربح: الصافي الحقيقي يُحسب بعد خصم المواد والأجور والرواتب
-              والمصاريف والخسائر، في{" "}
+              هذا الرقم دخل وليس ربحاً: الربح يُحسب بعدد البكجات × صافي كل بكج، في{" "}
               <Link href="/admin/costs" className="font-semibold underline underline-offset-2">
-                صفحة التكاليف والربح الحقيقي
+                صفحة الربح والتكاليف
               </Link>
               .
             </p>

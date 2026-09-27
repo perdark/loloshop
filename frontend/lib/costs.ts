@@ -1,16 +1,15 @@
 import { api } from "./api";
 
 /**
- * «التكاليف والربح الحقيقي» — typed wrappers for the admin cost model + true-profit report.
+ * «الربح والتكاليف» — typed wrappers for the admin cost model + «الربح لكل بكج».
  *
- * WHY THIS EXISTS: the dashboard's «دخل المحل» was never a profit figure — no production
- * cost, salary or fixed expense was ever subtracted from it (see the `retailCostMissing`
- * warning on `/admin`). This file talks to the backend's new cost model
- * (`/admin/costs/*`, built in parallel — see `docs/superpowers/specs/` if one exists for it)
- * so an admin can enter materials/wages/salaries/expenses and finally see a real net figure.
+ * OWNER DECISION 2026-09-27: profit is the number of packages sold × a fixed net per package
+ * that the admin sets (retail «المفرد», rep «عادي» full set, rep «ملكي» full set). Rep orders
+ * that are not a full set earn 0 but are counted. The backend owns the units
+ * (`backend/lib/packageProfit.js`); `/admin/costs/pnl` returns that report.
  *
- * Every number here is an ESTIMATE until the admin marks the underlying item/expense
- * `confirmed` — `Pnl.confidence` is how the UI says so instead of presenting a guess as fact.
+ * The cost model below (items / recipes / expenses) is still editable, but it NO LONGER feeds
+ * the profit — it is kept for the record.
  *
  * Response shapes follow the contract exactly as specified (no `{ data }` envelope on GET,
  * `{ item }` / `{ line }` / `{ expense }` / `{ settings }` / `{ ok }` on mutations) — this
@@ -89,97 +88,65 @@ export interface CostModel {
   products: CostProduct[];
 }
 
-// ─── The true-profit report ──────────────────────────────────────────────────
+// ─── «الربح لكل بكج» ──────────────────────────────────────────────────────────
 
-export interface PnlCosts {
-  materials: number;
-  workshop_wages: number;
-  salaries: number;
-  fixed_expenses: number;
-  one_off_expenses: number;
-  losses: number;
-  ai: number;
+/** The admin's net per package, in IQD. */
+export interface PackageProfitRates {
+  /** «المفرد» — a retail student's package (anchored on its sash). */
+  retail: number;
+  /** A full set through a rep, «عادي» sash. */
+  rep_normal: number;
+  /** A full set through a rep, «ملكي» sash. */
+  rep_royal: number;
 }
 
-export interface PnlIncome {
-  shop_income: number;
-  rep_admin_share: number;
-  retail_revenue: number;
-  /** Context only — never added to or subtracted from the shop's own money. */
-  rep_margin: number;
-  pieces: number;
+export interface PackageProfitCounts {
+  retail: number;
+  rep_normal: number;
+  rep_royal: number;
+  /** Rep orders that are NOT a full set — counted, never priced («طلبات ممثل ناقصة»). */
+  rep_partial: number;
 }
 
-export interface PnlMonth {
+export interface PackageProfitMonth {
   /** "YYYY-MM", or "total" for the aggregate row. */
   month: string;
-  /** The current, still-running month — its numbers read "لحد اليوم". */
-  partial: boolean;
-  income: PnlIncome;
-  costs: PnlCosts;
-  total_costs: number;
-  net: number;
-  margin_pct: number | null;
+  /** The current, still-running month — its numbers read «لحد اليوم». */
+  in_progress: boolean;
+  counts: PackageProfitCounts;
+  /** count × net, per priced unit. */
+  profit: PackageProfitRates;
+  total: number;
 }
 
-export interface PnlProductRow {
-  product_id: string;
-  name_ar: string;
-  product_type: ProductType;
-  pieces: number;
-  shop_income: number;
-  income_per_piece: number;
-  material_cost_per_piece: number;
-  material_cost: number;
-  contribution: number;
-}
-
-export type PnlSalarySource = "statement" | "base" | "estimate" | "workshop";
-
-export interface PnlSalaryRow {
-  user_id: string;
-  name: string;
-  source: PnlSalarySource;
-  amount: number;
-  note_ar: string | null;
-}
-
-export interface PnlWarning {
-  code: string;
-  text_ar: string;
-}
-
-export interface Pnl {
+export interface PackageProfit {
   from: string;
   to: string;
-  months: PnlMonth[];
-  total: PnlMonth;
-  per_product: PnlProductRow[];
-  salaries_detail: PnlSalaryRow[];
-  losses_detail: {
-    manual: number;
-    cancelled_after_work: { pieces: number; material_estimate: number };
-  };
-  ai_usd: number;
-  usd_iqd: number;
-  confidence: {
-    items_total: number;
-    items_confirmed: number;
-    expenses_total: number;
-    expenses_confirmed: number;
-  };
-  warnings: PnlWarning[];
+  rates: PackageProfitRates;
+  months: PackageProfitMonth[];
+  total: PackageProfitMonth;
+}
+
+export async function getPackageProfit(from: string, to: string): Promise<PackageProfit> {
+  const { data } = await api.get<PackageProfit>("/admin/costs/pnl", { params: { from, to } });
+  return data;
+}
+
+/** All three nets on every save — the server refuses a missing one. */
+export async function updatePackageProfitRates(
+  rates: PackageProfitRates
+): Promise<PackageProfitRates> {
+  const { data } = await api.patch<{ rates: PackageProfitRates }>(
+    "/admin/costs/package-profit",
+    rates
+  );
+  return data.rates;
 }
 
 // ─── Model: read + CRUD ───────────────────────────────────────────────────────
 
 export async function getCostModel(): Promise<CostModel> {
   const { data } = await api.get<CostModel>("/admin/costs/model");
-  return data;
-}
-
-export async function getCostPnl(from: string, to: string): Promise<Pnl> {
-  const { data } = await api.get<Pnl>("/admin/costs/pnl", { params: { from, to } });
   return data;
 }
 
@@ -293,13 +260,6 @@ export const EXPENSE_KIND_LABEL: Record<ExpenseKind, string> = {
   monthly: "شهرية ثابتة",
   one_off: "لمرة واحدة",
   loss: "خسائر",
-};
-
-export const SALARY_SOURCE_LABEL: Record<PnlSalarySource, string> = {
-  statement: "كشف راتب",
-  base: "راتب أساسي",
-  estimate: "تقديري — ماله راتب مسجل",
-  workshop: "ورشة بالقطعة",
 };
 
 /**

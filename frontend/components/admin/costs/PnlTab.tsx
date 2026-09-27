@@ -1,22 +1,37 @@
 "use client";
 
 /**
- * «الربح الحقيقي» — the tab the whole page exists for. The dashboard's «دخل المحل» was
- * always revenue, never profit (see `retailCostMissing` on `/admin`); this receipt
- * subtracts every cost the admin has entered — materials, workshop wages, salaries, fixed
- * and one-off expenses, losses, the AI bill — down to «صافي الربح التقريبي».
+ * «الربح لكل بكج» — the profit the owner asked for on 2026-09-27: the number of packages sold
+ * × a fixed net per package that the admin sets here. Three nets, three counts, one total.
  *
- * The word «تقريبي» (approximate) is load-bearing: nothing here is exact until the admin
- * confirms every cost item and expense on tabs 2–4. The confidence badge says how far along
- * that is, and every warning the server sends is shown as-is — never swallowed.
+ *   «المفرد»                   a retail student's package
+ *   طقم كامل عن طريق ممثل — عادي
+ *   طقم كامل عن طريق ممثل — ملكي
+ *
+ * Rep orders that are NOT a full set earn nothing, but they are counted and named on the
+ * receipt so they never silently vanish. The server owns every unit definition
+ * (`backend/lib/packageProfit.js`); this tab only renders what it returns and edits the nets.
+ *
+ * This replaced the «صافي الربح التقريبي» waterfall (income − the estimated cost model). The
+ * other tabs still hold that model, for the record — they no longer feed this number.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
 import { formatIQD, toArabicDigits } from "@/lib/format";
 import { getApiErrorMessage } from "@/lib/api";
-import { getCostPnl, PRODUCT_TYPE_LABEL, SALARY_SOURCE_LABEL, type Pnl } from "@/lib/costs";
+import {
+  getPackageProfit,
+  parseAmount,
+  updatePackageProfitRates,
+  type PackageProfit,
+  type PackageProfitRates,
+} from "@/lib/costs";
 
 type Preset = "this" | "last" | "last3" | "fromStart";
+type RateKey = keyof PackageProfitRates;
 
 const FROM_START = "2026-06";
 
@@ -55,20 +70,30 @@ function formatMonthAr(month: string): string {
   return MONTH_FORMAT.format(new Date(y, m - 1, 1));
 }
 
+/** The three priced units, in the order the owner names them. */
+const UNITS: { key: RateKey; label: string; field: string; unit: string }[] = [
+  { key: "retail", label: "بكجات المفرد", field: "المفرد", unit: "بكج" },
+  { key: "rep_normal", label: "أطقم الممثلين — عادي", field: "طقم ممثل — عادي", unit: "طقم" },
+  { key: "rep_royal", label: "أطقم الممثلين — ملكي", field: "طقم ممثل — ملكي", unit: "طقم" },
+];
+
+const isNet = (n: number) => Number.isInteger(n) && n >= 0;
+
 export function PnlTab() {
   const [preset, setPreset] = useState<Preset>("last3");
   const [range, setRange] = useState(() => presetRange("last3"));
-  const [pnl, setPnl] = useState<Pnl | null>(null);
+  const [report, setReport] = useState<PackageProfit | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    getCostPnl(range.from, range.to)
+    getPackageProfit(range.from, range.to)
       .then((data) => {
-        if (!cancelled) setPnl(data);
+        if (!cancelled) setReport(data);
       })
       .catch((e) => {
         if (!cancelled) setError(getApiErrorMessage(e, "تعذّر تحميل تقرير الربح"));
@@ -79,17 +104,14 @@ export function PnlTab() {
     return () => {
       cancelled = true;
     };
-  }, [range]);
+  }, [range, reloadKey]);
 
   function choosePreset(p: Preset) {
     setPreset(p);
     setRange(presetRange(p));
   }
 
-  const perProductSorted = useMemo(() => {
-    if (!pnl) return [];
-    return [...pnl.per_product].sort((a, b) => b.contribution - a.contribution);
-  }, [pnl]);
+  const reload = useCallback(() => setReloadKey((k) => k + 1), []);
 
   return (
     <div className="space-y-8">
@@ -136,258 +158,194 @@ export function PnlTab() {
         </div>
       </div>
 
-      {loading ? (
+      {loading && !report ? (
         <div className="space-y-3">
           <div className="skeleton h-48 rounded-2xl" />
           <div className="skeleton h-40 rounded-2xl" />
         </div>
-      ) : error || !pnl ? (
+      ) : error || !report ? (
         <div className="rounded-2xl border border-danger/25 bg-surface px-6 py-12 text-center">
           <p className="font-bold text-ink">{error || "تعذّر تحميل التقرير"}</p>
+          <Button className="mt-4" onClick={reload}>
+            إعادة المحاولة
+          </Button>
         </div>
       ) : (
-        <PnlReport pnl={pnl} perProductSorted={perProductSorted} />
+        <div
+          className={`space-y-8 transition-opacity ${loading ? "opacity-60" : ""}`}
+          aria-busy={loading}
+        >
+          <ProfitReceipt report={report} />
+          {/* Keyed on the saved nets so the fields reset to what the server now holds. */}
+          <RatesEditor key={JSON.stringify(report.rates)} rates={report.rates} onSaved={reload} />
+          <MonthsTable report={report} />
+        </div>
       )}
     </div>
   );
 }
 
-function PnlReport({
-  pnl,
-  perProductSorted,
-}: {
-  pnl: Pnl;
-  perProductSorted: Pnl["per_product"];
-}) {
-  const { total } = pnl;
-  const itemsConfirmed = pnl.confidence.items_confirmed + pnl.confidence.expenses_confirmed;
-  const itemsTotal = pnl.confidence.items_total + pnl.confidence.expenses_total;
-  const netPositive = total.net >= 0;
-
-  const rows: { label: string; amount: number; hint?: string }[] = [
-    { label: "مواد الإنتاج التقديرية", amount: total.costs.materials },
-    { label: "أجور الورشة بالقطعة", amount: total.costs.workshop_wages },
-    { label: "رواتب الموظفين", amount: total.costs.salaries },
-    { label: "مصاريف شهرية ثابتة", amount: total.costs.fixed_expenses },
-    { label: "مصاريف لمرة واحدة", amount: total.costs.one_off_expenses },
-    { label: "خسائر", amount: total.costs.losses },
-    {
-      label: "الذكاء الاصطناعي",
-      amount: total.costs.ai,
-      hint: `$${pnl.ai_usd.toFixed(2)} × ${toArabicDigits(pnl.usd_iqd)}`,
-    },
-  ];
+function ProfitReceipt({ report }: { report: PackageProfit }) {
+  const { total, rates } = report;
+  const partial = total.counts.rep_partial;
 
   return (
-    <div className="space-y-8">
-      {/* The waterfall receipt */}
-      <section className="max-w-[560px] rounded-2xl border border-line bg-surface p-6 sm:p-7">
-        <div className="flex items-center justify-between gap-3 border-b-2 border-ink pb-3">
-          <h2 className="font-display text-xl font-bold text-ink">دخل المحل → صافي الربح</h2>
-          <span
-            className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-900"
-            title="الأرقام تقديرية حتى تُؤكَّد كل البنود من تبويبي «بنود التكلفة» و«المصاريف والخسائر»"
-          >
-            تقديري — {toArabicDigits(itemsConfirmed)} من {toArabicDigits(itemsTotal)} بند مؤكد
-          </span>
-        </div>
+    <section className="max-w-[560px] rounded-2xl border border-line bg-surface p-5 sm:p-7">
+      <div className="border-b-2 border-ink pb-3">
+        <h2 className="font-display text-xl font-bold text-ink">الربح لكل بكج</h2>
+        <p className="mt-1 text-xs text-ink-soft">عدد البكجات × صافي كل بكج</p>
+      </div>
 
-        <ul className="mt-3 list-none space-y-1.5 p-0">
-          <li className="flex items-baseline justify-between gap-4 py-1.5">
-            <span className="text-[0.92rem] font-semibold text-ink">دخل المحل</span>
-            <span className="font-bold tabular-nums text-ink" dir="ltr">
-              {formatIQD(total.income.shop_income)}
+      <ul className="mt-3 list-none space-y-1 p-0">
+        {UNITS.map((u) => (
+          <li key={u.key} className="flex items-baseline justify-between gap-4 py-2">
+            <div className="min-w-0">
+              <p className="text-[0.92rem] font-semibold text-ink">{u.label}</p>
+              <p className="text-xs text-ink-soft">
+                {toArabicDigits(total.counts[u.key])} {u.unit} × {formatIQD(rates[u.key])}
+              </p>
+            </div>
+            <span className="shrink-0 font-bold tabular-nums text-ink" dir="ltr">
+              {formatIQD(total.profit[u.key])}
             </span>
           </li>
-          {rows.map((row) => (
-            <li key={row.label} className="flex items-baseline justify-between gap-4 py-1">
-              <span className="text-[0.88rem] text-ink-soft">
-                − {row.label}
-                {row.hint && (
-                  <span className="ms-1.5 text-[0.72rem] text-[var(--shop-muted)]">
-                    ({row.hint})
-                  </span>
-                )}
-              </span>
-              <span className="tabular-nums text-ink-soft" dir="ltr">
-                {formatIQD(row.amount)}
-              </span>
-            </li>
-          ))}
-        </ul>
+        ))}
+      </ul>
 
-        <div className="mt-3 flex items-center justify-between gap-4 border-t-2 border-ink pt-4">
-          <div>
-            <p className="font-display text-lg font-bold text-ink">صافي الربح التقريبي</p>
-            {total.margin_pct != null && (
-              <p className="text-xs text-ink-soft">هامش {toArabicDigits(Math.round(total.margin_pct))}٪</p>
-            )}
-          </div>
-          <span
-            className={`text-[1.9rem] font-bold tabular-nums ${netPositive ? "text-green-700" : "text-danger"}`}
-            dir="ltr"
-          >
-            {formatIQD(total.net)}
+      <div className="mt-3 flex items-center justify-between gap-4 border-t-2 border-ink pt-4">
+        <p className="font-display text-lg font-bold text-ink">
+          الربح
+          {total.in_progress && (
+            <span className="ms-1.5 text-xs font-normal text-[var(--shop-muted)]">(لحد اليوم)</span>
+          )}
+        </p>
+        <span className="text-[1.75rem] font-bold tabular-nums text-green-700 sm:text-[1.9rem]" dir="ltr">
+          {formatIQD(total.total)}
+        </span>
+      </div>
+
+      {partial > 0 && (
+        <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-900">
+          {toArabicDigits(partial)} طلبات ممثل ناقصة — ما محسوبة بالربح
+          <span className="mt-0.5 block text-xs text-amber-800">
+            طلبات عن طريق ممثل مو طقم كامل (قطعة أو قطعتين).
           </span>
-        </div>
-
-        {total.income.rep_margin > 0 && (
-          <p className="mt-3 text-xs text-[var(--shop-muted)]">
-            ربح الممثلين (مو إلنا): <span dir="ltr">{formatIQD(total.income.rep_margin)}</span>
-          </p>
-        )}
-      </section>
-
-      {/* Warnings */}
-      {pnl.warnings.length > 0 && (
-        <ul className="space-y-2">
-          {pnl.warnings.map((w) => (
-            <li
-              key={w.code}
-              className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-900"
-            >
-              {w.text_ar}
-            </li>
-          ))}
-        </ul>
+        </p>
       )}
+    </section>
+  );
+}
 
-      {/* Per-month table */}
-      <section>
-        <h3 className="mb-3 text-base font-bold text-ink">حسب الشهر</h3>
-        <div className="overflow-x-auto rounded-2xl border border-line bg-surface">
-          <table className="w-full min-w-[480px] text-sm">
-            <thead className="border-b border-line text-ink-soft">
-              <tr className="[&>th]:px-4 [&>th]:py-3 [&>th]:text-start">
-                <th>الشهر</th>
-                <th>دخل المحل</th>
-                <th>التكاليف</th>
-                <th>الصافي</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {pnl.months.map((m) => (
-                <tr key={m.month} className="[&>td]:px-4 [&>td]:py-3">
+function RatesEditor({ rates, onSaved }: { rates: PackageProfitRates; onSaved: () => void }) {
+  const [draft, setDraft] = useState<Record<RateKey, string>>(() => ({
+    retail: String(rates.retail),
+    rep_normal: String(rates.rep_normal),
+    rep_royal: String(rates.rep_royal),
+  }));
+  const [saving, setSaving] = useState(false);
+
+  // parseAmount accepts Arabic-Indic digits and thousands separators, and returns NaN (never 0)
+  // for an empty or garbled field — so a blank box can never save a zero net.
+  const parsed: PackageProfitRates = {
+    retail: parseAmount(draft.retail),
+    rep_normal: parseAmount(draft.rep_normal),
+    rep_royal: parseAmount(draft.rep_royal),
+  };
+  const valid = UNITS.every((u) => isNet(parsed[u.key]));
+  const dirty = UNITS.some((u) => parsed[u.key] !== rates[u.key]);
+
+  async function save() {
+    if (!valid) {
+      toast.error("صافي البكج لازم يكون رقم صحيح موجب بالدينار");
+      return;
+    }
+    setSaving(true);
+    try {
+      await updatePackageProfitRates(parsed);
+      toast.success("تم حفظ صافي البكجات");
+      onSaved();
+    } catch (e) {
+      toast.error(getApiErrorMessage(e, "تعذّر الحفظ"));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="max-w-[560px] rounded-2xl border border-line bg-surface-sink p-4 sm:p-5">
+      <h3 className="text-base font-bold text-ink">صافي كل بكج (د.ع)</h3>
+      <p className="mb-3 mt-1 text-xs leading-relaxed text-ink-soft">
+        كم يبقى للمحل من كل بكج. التعديل يغيّر الربح لكل الأشهر.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {UNITS.map((u) => (
+          <Input
+            key={u.key}
+            label={u.field}
+            type="text"
+            inputMode="numeric"
+            dir="ltr"
+            value={draft[u.key]}
+            onChange={(e) => setDraft((d) => ({ ...d, [u.key]: e.target.value }))}
+            error={isNet(parsed[u.key]) ? undefined : "رقم صحيح موجب"}
+          />
+        ))}
+      </div>
+      <Button className="mt-3" size="sm" onClick={save} loading={saving} disabled={!dirty || !valid}>
+        حفظ صافي البكجات
+      </Button>
+    </section>
+  );
+}
+
+function MonthsTable({ report }: { report: PackageProfit }) {
+  return (
+    <section>
+      <h3 className="mb-3 text-base font-bold text-ink">حسب الشهر</h3>
+      <div className="overflow-x-auto rounded-2xl border border-line bg-surface">
+        <table className="w-full min-w-[520px] text-sm">
+          <thead className="border-b border-line text-ink-soft">
+            <tr className="[&>th]:px-3 [&>th]:py-3 [&>th]:text-start">
+              <th>الشهر</th>
+              <th>مفرد</th>
+              <th>عادي</th>
+              <th>ملكي</th>
+              <th>ناقصة</th>
+              <th>الربح</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {[...report.months, report.total].map((m) => {
+              const isTotal = m.month === "total";
+              return (
+                <tr
+                  key={m.month}
+                  className={`[&>td]:px-3 [&>td]:py-3 ${isTotal ? "bg-surface-sink font-bold" : ""}`}
+                >
                   <td className="font-semibold text-ink">
                     {formatMonthAr(m.month)}
-                    {m.partial && (
+                    {!isTotal && m.in_progress && (
                       <span className="ms-1.5 text-xs font-normal text-[var(--shop-muted)]">
                         (لحد اليوم)
                       </span>
                     )}
                   </td>
-                  <td dir="ltr">{formatIQD(m.income.shop_income)}</td>
-                  <td dir="ltr">{formatIQD(m.total_costs)}</td>
-                  <td
-                    className={`font-bold ${m.net >= 0 ? "text-green-700" : "text-danger"}`}
-                    dir="ltr"
-                  >
-                    {formatIQD(m.net)}
+                  <td className="tabular-nums">{toArabicDigits(m.counts.retail)}</td>
+                  <td className="tabular-nums">{toArabicDigits(m.counts.rep_normal)}</td>
+                  <td className="tabular-nums">{toArabicDigits(m.counts.rep_royal)}</td>
+                  <td className="tabular-nums text-ink-soft">{toArabicDigits(m.counts.rep_partial)}</td>
+                  <td className="font-bold text-green-700" dir="ltr">
+                    {formatIQD(m.total)}
                   </td>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      {/* Per-product table */}
-      <section>
-        <h3 className="mb-3 text-base font-bold text-ink">حسب المنتج</h3>
-        {perProductSorted.length === 0 ? (
-          <p className="rounded-2xl border border-line bg-surface px-5 py-8 text-center text-sm text-ink-soft">
-            لا توجد بيانات منتجات لهذه المدة.
-          </p>
-        ) : (
-          <div className="overflow-x-auto rounded-2xl border border-line bg-surface">
-            <table className="w-full min-w-[720px] text-sm">
-              <thead className="border-b border-line text-ink-soft">
-                <tr className="[&>th]:px-4 [&>th]:py-3 [&>th]:text-start">
-                  <th>المنتج</th>
-                  <th>القطع</th>
-                  <th>دخل المحل للقطعة</th>
-                  <th>تكلفة المواد للقطعة</th>
-                  <th>هامش القطعة</th>
-                  <th>المساهمة</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {perProductSorted.map((row) => {
-                  const margin = row.income_per_piece - row.material_cost_per_piece;
-                  const low = margin <= 0;
-                  const warn = !low && row.income_per_piece > 0 && margin / row.income_per_piece < 0.2;
-                  return (
-                    <tr
-                      key={row.product_id}
-                      className={`[&>td]:px-4 [&>td]:py-3 ${low ? "bg-danger/5" : warn ? "bg-amber-50" : ""}`}
-                    >
-                      <td className="font-semibold text-ink">
-                        {row.name_ar}
-                        <span className="ms-1.5 text-xs text-ink-soft">
-                          ({PRODUCT_TYPE_LABEL[row.product_type]})
-                        </span>
-                      </td>
-                      <td dir="ltr">{toArabicDigits(row.pieces)}</td>
-                      <td dir="ltr">{formatIQD(row.income_per_piece)}</td>
-                      <td dir="ltr">{formatIQD(row.material_cost_per_piece)}</td>
-                      <td className={`font-semibold ${low ? "text-danger" : warn ? "text-amber-800" : "text-ink"}`} dir="ltr">
-                        {formatIQD(margin)}
-                      </td>
-                      <td className="font-bold text-ink" dir="ltr">
-                        {formatIQD(row.contribution)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      {/* Salaries detail */}
-      <section>
-        <h3 className="mb-3 text-base font-bold text-ink">تفصيل الرواتب</h3>
-        {pnl.salaries_detail.length === 0 ? (
-          <p className="rounded-2xl border border-line bg-surface px-5 py-8 text-center text-sm text-ink-soft">
-            لا توجد رواتب محتسبة لهذه المدة.
-          </p>
-        ) : (
-          <div className="divide-y divide-line rounded-2xl border border-line bg-surface">
-            {pnl.salaries_detail.map((row) => (
-              <div key={row.user_id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
-                <div className="min-w-0">
-                  <p className="font-semibold text-ink">{row.name}</p>
-                  <p className="text-xs text-ink-soft">
-                    {SALARY_SOURCE_LABEL[row.source]}
-                    {row.note_ar ? ` · ${row.note_ar}` : ""}
-                  </p>
-                </div>
-                <span className="font-bold tabular-nums text-ink" dir="ltr">
-                  {formatIQD(row.amount)}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Losses detail */}
-      {(pnl.losses_detail.manual > 0 || pnl.losses_detail.cancelled_after_work.pieces > 0) && (
-        <section>
-          <h3 className="mb-3 text-base font-bold text-ink">تفصيل الخسائر</h3>
-          <div className="space-y-1.5 rounded-2xl border border-line bg-surface p-4 text-sm text-ink-soft">
-            <p>خسائر مُدخلة يدوياً: <span dir="ltr">{formatIQD(pnl.losses_detail.manual)}</span></p>
-            {pnl.losses_detail.cancelled_after_work.pieces > 0 && (
-              <p>
-                طلبات أُلغيت بعد بدء العمل عليها: {toArabicDigits(pnl.losses_detail.cancelled_after_work.pieces)} قطعة ·
-                تقدير خسارة المواد{" "}
-                <span dir="ltr">{formatIQD(pnl.losses_detail.cancelled_after_work.material_estimate)}</span>
-              </p>
-            )}
-          </div>
-        </section>
-      )}
-    </div>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-xs text-ink-soft">
+        «ناقصة» = طلبات عن طريق ممثل مو طقم كامل — تنعد بس ما تنحسب بالربح.
+      </p>
+    </section>
   );
 }
