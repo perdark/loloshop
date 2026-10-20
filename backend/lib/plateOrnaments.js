@@ -24,6 +24,21 @@ const sharp = require('sharp');
 const MARKS_DIR = path.join(__dirname, '..', 'assets', 'calligraphy', 'marks');
 const ANALYSIS_W = 1000;
 // «loop» is the small ه-shaped mark: kept rare, because beside a letter it can read as one.
+// Owner 2026-10-13: «الزخارف يجب ان تكون اكبر واثخن». SCALE grows each mark from its size on the
+// reference plate; BOLD thickens its stroke by a fraction of the letter-block height. Read at
+// call time so an .env edit + restart can tune them.
+// 2026-10-14, tuned side by side against an OpenRouter plate of the same name: many SMALL marks
+// (≈30 on a three-word name, above AND below the line) read as the shop's look; a dozen big ones
+// read as clutter. So the size came back down and the density went up.
+const markScale = () => Number(process.env.CALLIG_MARK_SCALE ?? 0.85);
+const markBold = () => Number(process.env.CALLIG_MARK_BOLD ?? 0.008);
+const markClear = () => Number(process.env.CALLIG_MARK_CLEAR ?? 0.04);
+const alifClear = () => Number(process.env.CALLIG_ALIF_CLEAR ?? 0.06);
+// Pass 1 is the Amiri line re-inked, so it keeps Amiri's word spacing and a thin pen. OpenRouter's
+// plates sit words close and ink heavier. Both are done here as pure geometry — whole blank
+// columns removed between words, every stroke grown by a few pixels — so no letter changes shape.
+const wordGap = () => Number(process.env.CALLIG_WORD_GAP ?? 0.05);
+const letterBold = () => Number(process.env.CALLIG_LETTER_BOLD ?? 0.006);
 const KIND_WEIGHT = { slant: 30, tick: 22, stroke: 12, vee: 14, loop: 3, damma: 12, sin: 7 };
 
 
@@ -108,8 +123,9 @@ function distance(blocked, W, H) {
  * Adds ornament marks to a finished pass-1 plate. Returns `{ buffer, marks }`.
  * `buffer` is a PNG on white, same trim/pad convention as lib/smartapi.js editImage.
  */
-async function addOrnaments(plateBuffer, { seed = Date.now(), targetDensity = 4.5 } = {}) {
+async function addOrnaments(plateBuffer, { seed = Date.now(), targetDensity = 10 } = {}) {
   const lib = await loadLibrary();
+  plateBuffer = await tightenAndInk(plateBuffer);
   const rand = rng(seed);
   const src = sharp(plateBuffer).flatten({ background: '#ffffff' }).greyscale();
   const meta = await src.metadata();
@@ -137,7 +153,9 @@ async function addOrnaments(plateBuffer, { seed = Date.now(), targetDensity = 4.
   // Alif-like tall thin strokes: keep the column above and below them clear (hamza misreading).
   for (const c of comps) {
     if (c.h < 0.5 * blockH || c.w > 0.35 * c.h) continue;
-    const m = Math.round(0.04 * blockH);
+    // 0.12 of the block each side (was 0.04): a mark slightly off the column still read as a hamza
+    // under the alif («أكبر» → «إكبر», 2026-10-13).
+    const m = Math.round(alifClear() * blockH);
     for (let y = by0; y <= by1; y++) {
       if (y >= c.y0 && y <= c.y1) continue;
       for (let x = Math.max(0, c.x0 - m); x <= Math.min(W - 1, c.x1 + m); x++) blocked[y * W + x] = 1;
@@ -145,7 +163,11 @@ async function addOrnaments(plateBuffer, { seed = Date.now(), targetDensity = 4.
   }
 
   const target = Math.max(1, Math.round(targetDensity * (W / H)));
-  const clearance = Math.max(2, Math.round(0.035 * blockH));
+  // The stroke is thickened AFTER placement (full resolution), so the clearance reserves that room.
+  const boldPx = Math.max(0, Math.round(markBold() * blockH / k)); // full-resolution pixels
+  // 0.06 of the block, not 0.035: once marks got bigger and thicker (2026-10-13) one tucked right under
+  // a ح read as the dot of a ج. A letter's own dots sit within ~0.05 of its body, so stay outside that.
+  const clearance = Math.max(2, Math.round(markClear() * blockH + boldPx * k));
   const placed = [];
   let dist = distance(blocked, W, H);
   let misses = 0;
@@ -169,7 +191,7 @@ async function addOrnaments(plateBuffer, { seed = Date.now(), targetDensity = 4.
     const kind = pickKind(rand);
     const choices = lib[kind]; const m = choices[Math.floor(rand() * choices.length)];
     // Size from the reference ratio (mark height ÷ letter-block height), shrunk to the room there.
-    let mh = m.relH * blockH * (0.8 + 0.25 * rand());
+    let mh = m.relH * blockH * markScale() * (0.8 + 0.25 * rand());
     const fit = (room - clearance) * 2;
     const scale0 = mh / m.h;
     const diag = Math.hypot(m.w, m.h) * scale0;
@@ -202,12 +224,72 @@ async function addOrnaments(plateBuffer, { seed = Date.now(), targetDensity = 4.
     const w = Math.max(1, Math.round(p.w)); const h = Math.max(1, Math.round(p.h));
     const alpha = await sharp(p.m.alpha, { raw: { width: p.m.w, height: p.m.h, channels: 1 } })
       .resize(w, h, { fit: 'fill', kernel: 'lanczos3' }).extractChannel(0).raw().toBuffer();
-    const rgba = Buffer.alloc(w * h * 4);
-    for (let i = 0; i < w * h; i++) rgba[i * 4 + 3] = alpha[i]; // black ink, alpha = darkness
-    return { input: await sharp(rgba, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer(), left: Math.round(p.x), top: Math.round(p.y) };
+    const r = boldPx; const W2 = w + 2 * r; const H2 = h + 2 * r;
+    const bold = thicken(alpha, w, h, r);
+    const rgba = Buffer.alloc(W2 * H2 * 4);
+    for (let i = 0; i < W2 * H2; i++) rgba[i * 4 + 3] = bold[i]; // black ink, alpha = darkness
+    return { input: await sharp(rgba, { raw: { width: W2, height: H2, channels: 4 } }).png().toBuffer(), left: Math.max(0, Math.round(p.x) - r), top: Math.max(0, Math.round(p.y) - r) };
   }));
-  const buffer = await sharp(plateBuffer).flatten({ background: '#ffffff' }).composite(overlays).png().toBuffer();
+  // composite() runs last in a sharp pipeline and leaves an alpha channel; flatten again in a second
+  // pass so the plate is plain RGB on white, exactly like a model-drawn one.
+  const composed = await sharp(plateBuffer).flatten({ background: '#ffffff' }).composite(overlays).png().toBuffer();
+  const buffer = await sharp(composed).flatten({ background: '#ffffff' }).removeAlpha().png().toBuffer();
   return { buffer, marks: placed.length };
+}
+
+/** Removes blank columns between words beyond wordGap() of the ink height, then grows the ink. */
+async function tightenAndInk(buf) {
+  const { data, info } = await sharp(buf).flatten({ background: '#ffffff' }).greyscale().raw().toBuffer({ resolveWithObject: true });
+  const W = info.width; const H = info.height;
+  const col = new Uint32Array(W); let y0 = H; let y1 = -1;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (data[y * W + x] < 140) { col[x]++; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (y1 < 0) return buf;
+  const bh = y1 - y0 + 1; const maxGap = Math.round(wordGap() * bh);
+  let first = 0; while (!col[first]) first++;
+  let last = W - 1; while (!col[last]) last--;
+  const keep = []; let run = [];
+  const flush = () => { keep.push(...run.slice(0, maxGap)); run = []; };
+  for (let x = 0; x < W; x++) {
+    if (x > first && x < last && !col[x]) { run.push(x); continue; }
+    flush(); keep.push(x);
+  }
+  flush();
+  const W2 = keep.length; const out = Buffer.alloc(W2 * H);
+  for (let y = 0; y < H; y++) for (let i = 0; i < W2; i++) out[y * W2 + i] = data[y * W + keep[i]];
+  const r = Math.round(letterBold() * bh);
+  let inked = out;
+  if (r > 0) {
+    const offs = [];
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= r * r) offs.push(dy * W2 + dx);
+    inked = Buffer.alloc(W2 * H, 255);
+    for (let y = r; y < H - r; y++) for (let x = r; x < W2 - r; x++) {
+      const i = y * W2 + x; let m = 255;
+      for (const d of offs) { const v = out[i + d]; if (v < m) m = v; }
+      inked[i] = m;
+    }
+  }
+  return sharp(inked, { raw: { width: W2, height: H, channels: 1 } }).png().toBuffer();
+}
+
+// Grey-level dilation by a disc of radius r: every stroke grows r pixels on each side.
+function thicken(alpha, w, h, r) {
+  const W2 = w + 2 * r; const H2 = h + 2 * r;
+  const src = new Uint8Array(W2 * H2);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) src[(y + r) * W2 + x + r] = alpha[y * w + x];
+  if (!r) return src;
+  const offs = [];
+  for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= r * r) offs.push([dx, dy]);
+  const out = new Uint8Array(W2 * H2);
+  for (let y = 0; y < H2; y++) for (let x = 0; x < W2; x++) {
+    let m = 0;
+    for (const [dx, dy] of offs) {
+      const xx = x + dx; const yy = y + dy;
+      if (xx < 0 || yy < 0 || xx >= W2 || yy >= H2) continue;
+      const v = src[yy * W2 + xx]; if (v > m) { m = v; if (m === 255) break; }
+    }
+    out[y * W2 + x] = m;
+  }
+  return out;
 }
 
 function markUsed(blocked, W, H, cx, cy, r) {

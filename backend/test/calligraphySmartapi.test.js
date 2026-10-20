@@ -8,6 +8,9 @@ process.env.SMARTAPI_KEY = process.env.SMARTAPI_KEY || 'test-key';
 process.env.OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || 'test-key';
 // The pass-2 tests below are about the MODEL's ornament pass; the script pass has its own tests at the end.
 process.env.CALLIG_ORNAMENTS = 'ai';
+// Most stubs return a blank pixel, which the spelling gate would (rightly) reject; it has its own tests.
+process.env.CALLIG_SPELL_CHECK = 'off';
+process.env.CALLIG_AL_CHECK = 'off';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -177,7 +180,10 @@ test('script pass 2: ONE paid call per plate, and the plate comes back ornamente
   assert.ok((await countMarks(out.buffer)).marks >= 3);
 });
 
-test('script pass 2 never changes a letter pixel', async () => {
+test('script pass 2 never changes a letter pixel', async (t) => {
+  // Word tightening and inking are geometry on purpose; switched off here so this pins the marks alone.
+  process.env.CALLIG_WORD_GAP = '100'; process.env.CALLIG_LETTER_BOLD = '0';
+  t.after(() => { delete process.env.CALLIG_WORD_GAP; delete process.env.CALLIG_LETTER_BOLD; });
   const plate = await smartapi.textImage('محمد عبدالله');
   const grey = async (b) => sharp(b).flatten({ background: '#ffffff' }).greyscale().raw().toBuffer({ resolveWithObject: true });
   const before = await grey(plate);
@@ -197,5 +203,68 @@ test('a customer photo or an «element» motif still goes to the model for pass 
   process.env.CALLIG_PROVIDER = 'smartapi';
   delete process.env.CALLIG_ORNAMENTS;
   await provider.generatePlate({ text: 'زينب', variant: 'front', element: 'قلب' });
+  assert.equal(f.calls.length, 2);
+});
+
+// ─── the spelling gate on pass 1 (lib/plateSpelling.js, 2026-10-13) ────────────────────────────
+const { compare } = require('../lib/plateSpelling');
+
+test('spelling: a draw missing a letter is redrawn, and after the tries the name FAILS', async (t) => {
+  const dropped = (await smartapi.textImage('حسين علي اساعدي')).toString('base64');
+  const f = stubFetch(() => imageOk(dropped));
+  t.after(() => { f.restore(); process.env.CALLIG_SPELL_CHECK = 'off'; });
+  process.env.CALLIG_PROVIDER = 'smartapi';
+  delete process.env.CALLIG_SPELL_CHECK;
+  await assert.rejects(
+    provider.generatePlate({ text: 'حسين علي الساعدي', variant: 'front', ornament: 'none' }),
+    (err) => err.code === 'ERR_SPELLING');
+  assert.equal(f.calls.length, 3);
+});
+
+test('spelling: a faithful draw passes on the first try', async (t) => {
+  const good = (await smartapi.textImage('حسين علي الساعدي')).toString('base64');
+  const f = stubFetch(() => imageOk(good));
+  t.after(() => { f.restore(); process.env.CALLIG_SPELL_CHECK = 'off'; });
+  process.env.CALLIG_PROVIDER = 'smartapi';
+  delete process.env.CALLIG_SPELL_CHECK;
+  await provider.generatePlate({ text: 'حسين علي الساعدي', variant: 'front', ornament: 'none' });
+  assert.equal(f.calls.length, 1);
+});
+
+test('spelling: each one-letter drop of a name is caught against the typeset text', async () => {
+  for (const [drawn, typed] of [['منتظر قسم', 'منتظر قاسم'], ['بنين صلاح لدين', 'بنين صلاح الدين'], ['رقية عبس', 'رقية عباس'], ['تبارك ثام', 'تبارك ثامر']]) {
+    const r = await compare(await smartapi.textImage(drawn), await smartapi.textImage(typed));
+    assert.ok(r.missing > 0.0015, `${drawn} vs ${typed}: ${r.missing}`);
+    const same = await compare(await smartapi.textImage(typed), await smartapi.textImage(typed));
+    assert.ok(same.missing <= 0.0015, `${typed} vs itself: ${same.missing}`);
+  }
+});
+
+test('spelling: the «ال» question — a draw showing ONE tall stroke where «ال» needs two is redrawn, then fails', async (t) => {
+  const good = (await smartapi.textImage('حسين علي الساعدي')).toString('base64');
+  const f = stubFetch((url) => (url.includes('/chat/completions')
+    ? json(200, { choices: [{ message: { content: '{"tall_strokes": 1}' } }], usage: { total_tokens: 100 } })
+    : imageOk(good)));
+  t.after(() => { f.restore(); process.env.CALLIG_SPELL_CHECK = 'off'; process.env.CALLIG_AL_CHECK = 'off'; });
+  process.env.CALLIG_PROVIDER = 'smartapi';
+  delete process.env.CALLIG_SPELL_CHECK; delete process.env.CALLIG_AL_CHECK;
+  await assert.rejects(provider.generatePlate({ text: 'حسين علي الساعدي', variant: 'front', ornament: 'none' }),
+    (err) => err.code === 'ERR_SPELLING');
+  const draws = f.calls.filter((c) => c.url.includes('/responses')).length;
+  assert.equal(draws, 3);
+  const asks = f.calls.filter((c) => c.url.includes('/chat/completions'));
+  assert.equal(asks.length, 6, 'a short count is asked twice before it counts');
+  assert.ok(!JSON.stringify(asks[0].body).includes('الساعدي'), 'the question must never contain the name');
+});
+
+test('spelling: the «ال» question passes a correct count with one ask', async (t) => {
+  const good = (await smartapi.textImage('حسين علي الساعدي')).toString('base64');
+  const f = stubFetch((url) => (url.includes('/chat/completions')
+    ? json(200, { choices: [{ message: { content: '{"tall_strokes": 2}' } }], usage: { total_tokens: 100 } })
+    : imageOk(good)));
+  t.after(() => { f.restore(); process.env.CALLIG_SPELL_CHECK = 'off'; process.env.CALLIG_AL_CHECK = 'off'; });
+  process.env.CALLIG_PROVIDER = 'smartapi';
+  delete process.env.CALLIG_SPELL_CHECK; delete process.env.CALLIG_AL_CHECK;
+  await provider.generatePlate({ text: 'حسين علي الساعدي', variant: 'front', ornament: 'none' });
   assert.equal(f.calls.length, 2);
 });

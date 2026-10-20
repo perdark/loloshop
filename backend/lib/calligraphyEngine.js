@@ -204,7 +204,8 @@ async function processSoloBatch(jobId, req) {
   const infra = failed.filter((r) => INFRA_CODES.has(r.err.code));
   const real = failed.filter((r) => !INFRA_CODES.has(r.err.code));
   for (const r of real) {
-    await query(`UPDATE calligraphy_plates SET status='failed', error=$2 WHERE id=$1`, [r.plate.id, r.err.code || 'ERR_GENERATION']);
+    // A spelling block carries its own Arabic reason — the workbench prints `error` as-is.
+    await query(`UPDATE calligraphy_plates SET status='failed', error=$2 WHERE id=$1`, [r.plate.id, r.err.code === 'ERR_SPELLING' ? r.err.message : (r.err.code || 'ERR_GENERATION')]);
   }
   if (infra.some((r) => r.err.code === 'ERR_OPENROUTER_CREDIT')) await notifyCreditExhausted();
   const c = await jobCounts(jobId);

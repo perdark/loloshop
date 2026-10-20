@@ -17,6 +17,7 @@
 const path = require('path');
 const { countMarks } = require('./plateMarks');
 const { addOrnaments } = require('./plateOrnaments');
+const { compare: compareSpelling, alQuestions } = require('./plateSpelling');
 const sharp = require('sharp');
 
 const BASE_URL = 'https://smartapi.shop/v1';
@@ -43,7 +44,7 @@ const STYLE_REF3_FILE = path.join(__dirname, '..', 'assets', 'calligraphy', 'sty
 const minMarks = () => Number(process.env.CALLIG_MIN_MARKS ?? 3);
 // Script density per ornament level, in lib/plateMarks.js units (marks per plate-height of width).
 // «medium» sits where the owner's approved AI plates measured after the 2026-10-07 halving (~4.5).
-const SCRIPT_DENSITY = { light: 2.5, medium: 4.5, rich: 7.5 };
+const SCRIPT_DENSITY = { light: 6, medium: 10, rich: 13 };
 const scriptDensity = (level) => Number(process.env.CALLIG_SCRIPT_DENSITY) || SCRIPT_DENSITY[level] || SCRIPT_DENSITY.medium;
 const ornamentTries = () => Math.max(1, Number(process.env.CALLIG_ORNAMENT_TRIES ?? 3));
 
@@ -212,6 +213,67 @@ async function editImage(prompt, images) {
   return { buffer, cost: usageUsd(data.usage) };
 }
 
+// Pass 1 behind a spelling gate (lib/plateSpelling.js). The model drops a letter on roughly one
+// name in twenty («الساعدي» → «اساعدي», measured 2026-10-12/13), and no reader — human glance or
+// vision model — reliably notices, because it reads the name it expects. So every draw is laid
+// over the typeset text and redrawn if a typed letter has no ink near it. After SPELL_TRIES
+// misses the name FAILS with a reason the workbench shows, rather than ship a misspelling.
+//   CALLIG_SPELL_CHECK=off  disables the gate · CALLIG_SPELL_TRIES (3) · CALLIG_SPELL_MAX (0.0015)
+// Calibrated 2026-10-13 on real SmartAPI draws: 24 correct plates scored ≤ 0.0008; 13 plates drawn
+// from a one-letter-short name scored ≥ 0.0021 against the full name. Known blind spot: a dropped
+// standalone ا right beside a ل can borrow the ل's ink (the model never made that drop in testing —
+// it «corrected» all three tries back to the real name — so the designer's eye stays the backstop).
+const spellTries = () => Math.max(1, Number(process.env.CALLIG_SPELL_TRIES ?? 3));
+const spellMax = () => Number(process.env.CALLIG_SPELL_MAX ?? 0.0015);
+
+// Asks the narrow «ال» counting question (lib/plateSpelling.js alQuestions). A short answer is
+// asked AGAIN before it counts — one of 13 correct words was miscounted once in calibration. A
+// failed or unparseable call never blocks a plate: the pixel gate has already passed it.
+async function alStrokesOk(buffer, text) {
+  if (process.env.CALLIG_AL_CHECK === 'off') return { ok: true, cost: 0 };
+  const questions = alQuestions(text);
+  if (!questions.length) return { ok: true, cost: 0 };
+  const image = await toDataUrl(buffer, 1400);
+  let cost = 0;
+  const count = async (q) => {
+    const r = await chat({ jsonMode: true, maxTokens: 80, messages: [{ role: 'user', content: [
+      { type: 'text', text: q.prompt }, { type: 'image_url', image_url: { url: image } }] }] });
+    cost += r.costUsd;
+    const n = Number(JSON.parse(r.text).tall_strokes);
+    return Number.isFinite(n) ? n : q.expect;
+  };
+  try {
+    for (const q of questions) {
+      let got = await count(q);
+      if (got < q.expect) got = await count(q);
+      if (got < q.expect) return { ok: false, cost, word: q.word, got, expect: q.expect };
+    }
+  } catch (err) {
+    console.warn(`calligraphy «ال» check skipped (${err.code || err.message})`);
+  }
+  return { ok: true, cost };
+}
+
+async function drawLetters(text, prompt, style) {
+  const typeset = await textImage(text);
+  if (process.env.CALLIG_SPELL_CHECK === 'off') return editImage(prompt, [typeset, style]);
+  let cost = 0;
+  for (let attempt = 1; attempt <= spellTries(); attempt++) {
+    const draw = await editImage(prompt, [typeset, style]);
+    cost += draw.cost;
+    const { missing } = await compareSpelling(draw.buffer, typeset);
+    if (missing > spellMax()) {
+      console.warn(`calligraphy spelling gate: «${text}» draw ${attempt} is missing ink (${missing}) — redrawing`);
+      continue;
+    }
+    const al = await alStrokesOk(draw.buffer, text);
+    cost += al.cost;
+    if (al.ok) return { buffer: draw.buffer, cost };
+    console.warn(`calligraphy spelling gate: «${text}» draw ${attempt} — «${al.word}» shows ${al.got} tall strokes, expected ${al.expect} — redrawing`);
+  }
+  throw tagged('الخط طلع بحرف ناقص بكل المحاولات — اضغط «أعد التوليد»', 422, 'ERR_SPELLING', { provider: 'smartapi', costUsd: cost });
+}
+
 /**
  * One plate, in two passes (lib/calligraphyPrompt.js, 2026-09-29 measurement):
  *   1. `prompt` re-inks the typeset `text` (IMAGE 1) with the pen of the style reference
@@ -223,7 +285,7 @@ async function editImage(prompt, images) {
  */
 async function generatePlate({ text, prompt, ornamentPrompt = null, styleReference = null, ornamentLevel = 'medium', element = null }) {
   const style = styleReference || await shopStyleRef();
-  const letters = await editImage(prompt, [await textImage(text), style]);
+  const letters = await drawLetters(text, prompt, style);
   if (!ornamentPrompt) return letters;
   // Pass 2 by SCRIPT (lib/plateOrnaments.js) — ~0.3 s instead of ~40 s a draw, marks cut from the
   // shop's own plates, letters untouched by construction. The model is still used when the plate
