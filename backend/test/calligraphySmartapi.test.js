@@ -268,3 +268,12 @@ test('spelling: the «ال» question passes a correct count with one ask', asyn
   await provider.generatePlate({ text: 'حسين علي الساعدي', variant: 'front', ornament: 'none' });
   assert.equal(f.calls.length, 2);
 });
+
+test('SmartAPI body with an SSE «data: [DONE]» trailer still parses (format seen 2026-10-20)', () => {
+  const { parseBody } = require('../lib/smartapi')._internals;
+  const body = { output: [{ type: 'image_generation_call', result: 'AAAA' }] };
+  assert.deepEqual(parseBody(`${JSON.stringify(body)}\ndata: [DONE]\n`), body);
+  assert.deepEqual(parseBody(`data: ${JSON.stringify(body)}\n\ndata: [DONE]`), body);
+  assert.deepEqual(parseBody(JSON.stringify(body)), body);
+  assert.throws(() => parseBody('{"output": [}\ndata: [DONE]'));
+});

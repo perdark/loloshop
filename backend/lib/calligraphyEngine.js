@@ -19,7 +19,25 @@ const provider = require('./calligraphyProvider');
 const BATCH = FULL_SHEET;
 // Upstream failures that are about the SHOP's account or the wire, never about these names.
 // Callers must not retire a plate for one — see the catch in processNextBatch.
-const INFRA_CODES = new Set(['ERR_OPENROUTER_CREDIT', 'ERR_OPENROUTER_NET', 'ERR_OPENROUTER_KEY']);
+// ERR_SMARTAPI_TIMEOUT (2026-10-20) is the SmartAPI time budget running out with no fallback set.
+// The FIRST time it is treated like an outage (SmartAPI being slow once says nothing about the name)
+// — but only once per plate: see TIMEOUT_STRIKES below for why it cannot stay infra forever.
+const INFRA_CODES = new Set(['ERR_OPENROUTER_CREDIT', 'ERR_OPENROUTER_NET', 'ERR_OPENROUTER_KEY', 'ERR_SMARTAPI_TIMEOUT']);
+// ⚠️ A TIMEOUT IS ABOUT THE NAME FROM ITS SECOND STRIKE ON (review, 2026-10-20). The budget is
+// often blown BY the name: the spelling gate redraws a hard one up to CALLIG_SPELL_TRIES times at
+// 200–510 s each. Left pending forever, that name is first in every batch (ORDER BY created_at),
+// holds a slot for the whole budget each pass, and — once it is the only one left — processed=0 +
+// an infra error makes worker.js throw, pg-boss retries, calligraphySweep re-enqueues it every
+// minute: an endless loop the designer only ever sees as «pending». So the strike count lives in
+// the pending plate's own `error` column (the workbench prints `error` for FAILED plates only, so a
+// pending marker is invisible), and the second strike retires the plate with the Arabic message.
+// Any success or reroll writes error=NULL, which resets the count.
+const TIMEOUT_CODE = 'ERR_SMARTAPI_TIMEOUT';
+const TIMEOUT_STRIKES = 2;
+function timeoutStrikes(plate) {
+  const m = /^ERR_SMARTAPI_TIMEOUT:(\d+)$/.exec(String((plate && plate.error) || ''));
+  return m ? Number(m[1]) : 0;
+}
 const OWN_HOSTS = new Set(['lolo-shop96.com', 'www.lolo-shop96.com']);
 function isOwnUpload(url) {
   try {
@@ -201,11 +219,21 @@ async function processSoloBatch(jobId, req) {
   const failed = results.filter((r) => r.err);
   // Same split as the sheet path: an outage (credit, network, key) is not the plate's fault and
   // leaves it PENDING for the next press; anything else retires just that one plate.
-  const infra = failed.filter((r) => INFRA_CODES.has(r.err.code));
-  const real = failed.filter((r) => !INFRA_CODES.has(r.err.code));
+  // A budget timeout is infra on its first strike and about the name on its last (TIMEOUT_STRIKES).
+  const struckOut = (r) => r.err.code === TIMEOUT_CODE && timeoutStrikes(r.plate) + 1 >= TIMEOUT_STRIKES;
+  const infra = failed.filter((r) => INFRA_CODES.has(r.err.code) && !struckOut(r));
+  const real = failed.filter((r) => !INFRA_CODES.has(r.err.code) || struckOut(r));
   for (const r of real) {
-    // A spelling block carries its own Arabic reason — the workbench prints `error` as-is.
-    await query(`UPDATE calligraphy_plates SET status='failed', error=$2 WHERE id=$1`, [r.plate.id, r.err.code === 'ERR_SPELLING' ? r.err.message : (r.err.code || 'ERR_GENERATION')]);
+    // A spelling block and a struck-out timeout carry their own Arabic reason — the workbench
+    // prints `error` as-is.
+    const reason = r.err.code === 'ERR_SPELLING' || r.err.code === TIMEOUT_CODE ? r.err.message : (r.err.code || 'ERR_GENERATION');
+    await query(`UPDATE calligraphy_plates SET status='failed', error=$2 WHERE id=$1`, [r.plate.id, reason]);
+  }
+  for (const r of infra.filter((x) => x.err.code === TIMEOUT_CODE)) {
+    // Still pending — only the strike is recorded. Guarded on status so a plate a designer touched
+    // meanwhile (rerolled → done) is not dragged back.
+    await query(`UPDATE calligraphy_plates SET error=$2 WHERE id=$1 AND status='pending'`,
+      [r.plate.id, `${TIMEOUT_CODE}:${timeoutStrikes(r.plate) + 1}`]);
   }
   if (infra.some((r) => r.err.code === 'ERR_OPENROUTER_CREDIT')) await notifyCreditExhausted();
   const c = await jobCounts(jobId);
@@ -447,5 +475,5 @@ async function processNextBatch(jobId, req = null, { force = false } = {}) {
 
 module.exports = {
   processNextBatch, toPlate, autoLinkPlate, attachOrderContext,
-  jobCounts, jobCost, promptVariant, BATCH,
+  jobCounts, jobCost, promptVariant, BATCH, INFRA_CODES, TIMEOUT_STRIKES,
 };

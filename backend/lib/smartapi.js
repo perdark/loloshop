@@ -55,12 +55,32 @@ function tagged(message, status, code, extra = {}) {
 
 // A process-wide gate: the worker and the HTTP endpoints share it, so a reroll pressed while a
 // batch runs cannot push the account over the rate limit.
+//
+// ⚠️ ABORTABLE, AND THE SLOT IS TAKEN SYNCHRONOUSLY (2026-10-20, the time budget). A name that
+// blows CALLIG_SMARTAPI_BUDGET_SEC is cancelled for real, and a cancelled name must give its slot
+// back — with ≤3 slots, one leaked slot is a third of the shop's drawing capacity until a restart.
+// So: a waiter that is aborted leaves the queue instead of waking later into a slot nobody frees,
+// and release() hands the slot straight to the next waiter (inFlight is incremented inside the
+// hand-off, not after an `await`, so a fresh caller cannot slip in between and run a fourth).
 let inFlight = 0;
 const waiting = [];
-async function acquire() {
-  if (inFlight < MAX_IN_FLIGHT) { inFlight += 1; return; }
-  await new Promise((resolve) => waiting.push(resolve));
-  inFlight += 1;
+function acquire(signal) {
+  if (signal && signal.aborted) return Promise.reject(abortedError(signal));
+  if (inFlight < MAX_IN_FLIGHT) { inFlight += 1; return Promise.resolve(); }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      const i = waiting.indexOf(enter);
+      if (i >= 0) waiting.splice(i, 1);
+      reject(abortedError(signal));
+    };
+    function enter() {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      inFlight += 1;
+      resolve();
+    }
+    waiting.push(enter);
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+  });
 }
 function release() {
   inFlight -= 1;
@@ -68,15 +88,94 @@ function release() {
   if (next) next();
 }
 
+// The time budget's error. calligraphyProvider aborts with a tagged reason; anything else that
+// aborts the caller's signal still surfaces as the same code, so the engine has ONE thing to
+// recognise. NOT retried here: the budget is spent, and a retry would spend it again.
+function budgetExceeded(seconds) {
+  return tagged(`SmartAPI طوّل أكثر من الوقت المحدد${seconds ? ` (${seconds} ثانية)` : ''} — أعد المحاولة بعدين`,
+    504, 'ERR_SMARTAPI_TIMEOUT', { provider: 'smartapi' });
+}
+function abortedError(signal) {
+  const r = signal && signal.reason;
+  return r && r.code === 'ERR_SMARTAPI_TIMEOUT' ? r : budgetExceeded();
+}
+function throwIfAborted(signal) {
+  if (signal && signal.aborted) throw abortedError(signal);
+}
+
+// ⚠️ THE PLATE BUDGET COUNTS ONLY TIME A SLOT IS HELD, NEVER TIME SPENT QUEUING FOR ONE (review,
+// 2026-10-20). processSoloBatch starts SOLO_BATCH=6 names against ≤3 slots, and one name is several
+// post() calls in a row (draw · the «ال» questions · a redraw · a model ornament pass) that hand the
+// slot back between them, so every step queues again behind the other names. A wall-clock budget
+// therefore aborted names for the QUEUE, not for SmartAPI being unable to draw them — measured with a
+// fake 300 ms draw, 6 plates on 3 slots and a 500 ms budget: 3 of 6 died at 500 ms though each would
+// have finished at ~665 ms, and each one is a $0.067 Gemini plate the bench (no queue) never sees.
+// So the budget is a meter: post() calls hold() once it OWNS a slot and unhold() before giving it
+// back; the countdown only runs while at least one of the plate's calls holds a slot (parallel calls
+// of one plate are counted once, not twice). Local CPU between calls (the typeset, the pixel
+// compare) is not counted either — it is milliseconds. The meter is found from the signal through a
+// WeakMap, so every function that already threads `signal` keeps working unchanged, and a plain
+// AbortSignal with no meter is still an absolute deadline (queue included) for any other caller.
+const meters = new WeakMap();
+function createBudget(seconds) {
+  const controller = new AbortController();
+  let leftMs = seconds * 1000;
+  let held = 0;
+  let since = 0;
+  let timer = null;
+  const expire = () => { if (!controller.signal.aborted) controller.abort(budgetExceeded(seconds)); };
+  const meter = {
+    hold() {
+      if (held++ > 0) return;
+      since = Date.now();
+      if (leftMs <= 0) { expire(); return; }
+      timer = setTimeout(expire, leftMs);
+    },
+    unhold() {
+      if (held === 0 || --held > 0) return;
+      clearTimeout(timer); timer = null;
+      leftMs -= Date.now() - since;
+    },
+  };
+  meters.set(controller.signal, meter);
+  return { signal: controller.signal, dispose() { clearTimeout(timer); timer = null; }, usedMs: () => seconds * 1000 - leftMs };
+}
+// The retry backoff is part of the budget too: a name that sleeps 16 s between retries after the
+// budget ran out would still be "running" as far as the designer can tell.
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal && signal.aborted) { reject(abortedError(signal)); return; }
+    const onAbort = () => { clearTimeout(t); reject(abortedError(signal)); };
+    const t = setTimeout(() => { if (signal) signal.removeEventListener('abort', onAbort); resolve(); }, ms);
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 const RETRIABLE = /rate_limit|upstream_unavailable|overloaded|timeout|temporarily/i;
 
-async function post(pathname, body, { timeoutMs = 180000 } = {}) {
+// Measured 2026-10-20: SmartAPI started answering image calls with the complete JSON body and
+// then an SSE end marker («…}\ndata: [DONE]»), 1.38 MB of valid JSON with 14 bytes of trailer.
+// A bare JSON.parse failed on every plate (ERR_OPENROUTER_SHAPE), so the whole provider looked
+// broken. Accept that trailer, and an SSE «data:» prefix on the body, and nothing looser.
+function parseBody(text) {
+  let t = text.trim();
+  t = t.replace(/\s*data:\s*\[DONE\]\s*$/, '');
+  if (t.startsWith('data:')) t = t.slice(5).trim();
+  return JSON.parse(t);
+}
+
+// `signal` is the CALLER's (the plate time budget). It reaches fetch itself — the request is torn
+// down, not merely ignored — and the queue wait and the backoff sleeps; an abort is never retried.
+async function post(pathname, body, { timeoutMs = 180000, signal = null } = {}) {
   const key = process.env.SMARTAPI_KEY;
   if (!key) throw tagged('مفتاح SmartAPI غير مهيأ', 500, 'ERR_OPENROUTER_KEY', { provider: 'smartapi' });
-  await acquire();
+  await acquire(signal);
+  const meter = signal ? meters.get(signal) : null;
+  if (meter) meter.hold();
   try {
     for (let attempt = 0; ; attempt += 1) {
-      if (attempt) await new Promise((r) => setTimeout(r, BACKOFF_MS * attempt * attempt));
+      if (attempt) await sleep(BACKOFF_MS * attempt * attempt, signal);
+      throwIfAborted(signal);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       let resp;
@@ -86,17 +185,18 @@ async function post(pathname, body, { timeoutMs = 180000 } = {}) {
           method: 'POST',
           headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
-          signal: controller.signal,
+          signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
         });
         text = await resp.text();
       } catch (err) {
+        throwIfAborted(signal);
         if (attempt < RETRIES) continue;
         throw tagged('تعذّر الاتصال بـ SmartAPI', 502, 'ERR_OPENROUTER_NET', { provider: 'smartapi', cause: err.message });
       } finally {
         clearTimeout(timer);
       }
       if (resp.ok) {
-        try { return JSON.parse(text); } catch { throw tagged('استجابة غير صالحة من SmartAPI', 502, 'ERR_OPENROUTER_SHAPE', { provider: 'smartapi' }); }
+        try { return parseBody(text); } catch { throw tagged('استجابة غير صالحة من SmartAPI', 502, 'ERR_OPENROUTER_SHAPE', { provider: 'smartapi' }); }
       }
       if ((resp.status === 429 || resp.status >= 500 || RETRIABLE.test(text)) && attempt < RETRIES) continue;
       console.error('SmartAPI non-200:', resp.status, text.slice(0, 300));
@@ -110,6 +210,7 @@ async function post(pathname, body, { timeoutMs = 180000 } = {}) {
       throw tagged('فشل طلب SmartAPI', 502, 'ERR_OPENROUTER', { provider: 'smartapi' });
     }
   } finally {
+    if (meter) meter.unhold(); // stop the plate's clock BEFORE the slot goes to the next waiter
     release();
   }
 }
@@ -125,7 +226,7 @@ function usageUsd(usage) {
  * OpenAI-style chat completion — the same `{ text, costUsd }` contract as aiChat.complete, so
  * lib/calligraphyProvider.js can swap one for the other.
  */
-async function chat({ messages, maxTokens = 1000, temperature = 0, jsonMode = false, model = TEXT_MODEL }) {
+async function chat({ messages, maxTokens = 1000, temperature = 0, jsonMode = false, model = TEXT_MODEL, signal = null }) {
   const body = { model, messages, max_tokens: maxTokens, temperature };
   if (jsonMode) {
     body.response_format = { type: 'json_object' };
@@ -136,7 +237,7 @@ async function chat({ messages, maxTokens = 1000, temperature = 0, jsonMode = fa
       body.messages = [{ role: 'system', content: 'Respond in JSON.' }, ...messages];
     }
   }
-  const data = await post('/chat/completions', body, { timeoutMs: 120000 });
+  const data = await post('/chat/completions', body, { timeoutMs: 120000, signal });
   const msg = data && data.choices && data.choices[0] && data.choices[0].message;
   let text = msg && typeof msg.content === 'string' ? msg.content : '';
   // Some upstream models wrap JSON in a fence even in json mode; unwrap rather than lose the line.
@@ -188,7 +289,7 @@ async function toDataUrl(buffer, max = 1400) {
 }
 
 // One image-edit call: the prompt plus the given images, back as a flattened, trimmed PNG on white.
-async function editImage(prompt, images) {
+async function editImage(prompt, images, { signal = null } = {}) {
   const urls = await Promise.all(images.map((b, i) => toDataUrl(b, i === 0 ? 1400 : 1024)));
   const data = await post('/responses', {
     model: IMAGE_MODEL,
@@ -198,7 +299,7 @@ async function editImage(prompt, images) {
     ] }],
     tools: [{ type: 'image_generation', size: '1536x1024', quality: 'high', background: 'opaque' }],
     tool_choice: { type: 'image_generation' },
-  });
+  }, { signal });
   const call = (data.output || []).find((o) => o && o.type === 'image_generation_call' && o.result);
   if (!call) {
     // Same meaning as OpenRouter's "no image": nothing to show for it, safe to try again.
@@ -229,14 +330,16 @@ const spellMax = () => Number(process.env.CALLIG_SPELL_MAX ?? 0.0015);
 // Asks the narrow «ال» counting question (lib/plateSpelling.js alQuestions). A short answer is
 // asked AGAIN before it counts — one of 13 correct words was miscounted once in calibration. A
 // failed or unparseable call never blocks a plate: the pixel gate has already passed it.
-async function alStrokesOk(buffer, text) {
+// ⚠️ Its catch swallows failures on purpose (a broken question must not block a plate) — but NOT
+// the time budget: swallowing that would wave a plate through the «ال» check because time ran out.
+async function alStrokesOk(buffer, text, signal = null) {
   if (process.env.CALLIG_AL_CHECK === 'off') return { ok: true, cost: 0 };
   const questions = alQuestions(text);
   if (!questions.length) return { ok: true, cost: 0 };
   const image = await toDataUrl(buffer, 1400);
   let cost = 0;
   const count = async (q) => {
-    const r = await chat({ jsonMode: true, maxTokens: 80, messages: [{ role: 'user', content: [
+    const r = await chat({ signal, jsonMode: true, maxTokens: 80, messages: [{ role: 'user', content: [
       { type: 'text', text: q.prompt }, { type: 'image_url', image_url: { url: image } }] }] });
     cost += r.costUsd;
     const n = Number(JSON.parse(r.text).tall_strokes);
@@ -249,24 +352,26 @@ async function alStrokesOk(buffer, text) {
       if (got < q.expect) return { ok: false, cost, word: q.word, got, expect: q.expect };
     }
   } catch (err) {
+    if (err.code === 'ERR_SMARTAPI_TIMEOUT') throw err;
     console.warn(`calligraphy «ال» check skipped (${err.code || err.message})`);
   }
   return { ok: true, cost };
 }
 
-async function drawLetters(text, prompt, style) {
+async function drawLetters(text, prompt, style, signal = null) {
   const typeset = await textImage(text);
-  if (process.env.CALLIG_SPELL_CHECK === 'off') return editImage(prompt, [typeset, style]);
+  if (process.env.CALLIG_SPELL_CHECK === 'off') return editImage(prompt, [typeset, style], { signal });
   let cost = 0;
   for (let attempt = 1; attempt <= spellTries(); attempt++) {
-    const draw = await editImage(prompt, [typeset, style]);
+    const draw = await editImage(prompt, [typeset, style], { signal });
     cost += draw.cost;
     const { missing } = await compareSpelling(draw.buffer, typeset);
+    throwIfAborted(signal); // the pixel compare is local CPU; do not start the next paid step late
     if (missing > spellMax()) {
       console.warn(`calligraphy spelling gate: «${text}» draw ${attempt} is missing ink (${missing}) — redrawing`);
       continue;
     }
-    const al = await alStrokesOk(draw.buffer, text);
+    const al = await alStrokesOk(draw.buffer, text, signal);
     cost += al.cost;
     if (al.ok) return { buffer: draw.buffer, cost };
     console.warn(`calligraphy spelling gate: «${text}» draw ${attempt} — «${al.word}» shows ${al.got} tall strokes, expected ${al.expect} — redrawing`);
@@ -282,10 +387,15 @@ async function drawLetters(text, prompt, style) {
  *      Skipped when null. A failed pass 2 is NOT a failed plate: the pass-1 plate is complete and
  *      spelled as well as it will be, so it ships plain rather than the name going back to pending.
  * Returns `{ buffer, cost }` like openrouter.generateImage; cost covers both passes.
+ *
+ * `signal` (optional) is the time budget from lib/calligraphyProvider.js. Aborting it during PASS 1
+ * throws ERR_SMARTAPI_TIMEOUT — there is no plate yet. Aborting it during a MODEL pass 2 ships what
+ * pass 1 already drew (the same rule as any other pass-2 failure above), with the request torn down
+ * and its slot freed. The script pass 2 is ~0.3 s of local CPU and is not interrupted.
  */
-async function generatePlate({ text, prompt, ornamentPrompt = null, styleReference = null, ornamentLevel = 'medium', element = null }) {
+async function generatePlate({ text, prompt, ornamentPrompt = null, styleReference = null, ornamentLevel = 'medium', element = null, signal = null }) {
   const style = styleReference || await shopStyleRef();
-  const letters = await drawLetters(text, prompt, style);
+  const letters = await drawLetters(text, prompt, style, signal);
   if (!ornamentPrompt) return letters;
   // Pass 2 by SCRIPT (lib/plateOrnaments.js) — ~0.3 s instead of ~40 s a draw, marks cut from the
   // shop's own plates, letters untouched by construction. The model is still used when the plate
@@ -304,7 +414,7 @@ async function generatePlate({ text, prompt, ornamentPrompt = null, styleReferen
   let best = null; let cost = letters.cost;
   for (let attempt = 0; attempt < ornamentTries(); attempt++) {
     try {
-      const decorated = await editImage(ornamentPrompt, [letters.buffer, ...refs]);
+      const decorated = await editImage(ornamentPrompt, [letters.buffer, ...refs], { signal });
       cost += decorated.cost;
       // The model's ornament density varies a lot run to run on one prompt; a customer's own photo
       // is a different look entirely, so only the shop recipe is held to the density bar.
@@ -314,6 +424,7 @@ async function generatePlate({ text, prompt, ornamentPrompt = null, styleReferen
     } catch (err) {
       console.warn(`SmartAPI ornament pass failed (${err.code || err.message})${best ? ' — keeping the best earlier draw' : ' — shipping the plain plate'}`);
       if (!best) break; // nothing decorated yet: a retry would hit the same outage
+      if (err.code === 'ERR_SMARTAPI_TIMEOUT') break; // the budget is spent: keep the best draw, stop paying
     }
   }
   return best ? { buffer: best.buffer, cost } : { ...letters, cost };
@@ -333,4 +444,4 @@ async function generateImageFromPrompt({ prompt, size = '1024x1024' }) {
   return { buffer, cost: usageUsd(data.usage) };
 }
 
-module.exports = { chat, generatePlate, generateImageFromPrompt, textImage, IMAGE_MODEL, TEXT_MODEL, _internals: { usageUsd, escapeMarkup, editImage } };
+module.exports = { chat, generatePlate, generateImageFromPrompt, textImage, budgetExceeded, createBudget, IMAGE_MODEL, TEXT_MODEL, _internals: { usageUsd, escapeMarkup, parseBody, editImage, inFlight: () => inFlight, waiting: () => waiting.length } };

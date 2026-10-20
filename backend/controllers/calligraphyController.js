@@ -626,7 +626,9 @@ async function reroll(req, res) {
   // 1:1, buildSinglePrompt (or the reference prompt), cropped to one band — because 2K bought
   // nothing but cost ($0.101 vs $0.067 per press, 2026-08-18 audit).
   try {
-    gen = await provider.generatePlate({ text: renderText, variant, ornament, element: elementText, style, reference, model });
+    // `purpose: 'reroll'` is what makes CALLIG_REROLL_PROVIDER real — without it the routing log's
+    // `reroll=` would name a provider no press ever reaches (test/calligraphyHybrid.test.js pins it).
+    gen = await provider.generatePlate({ text: renderText, variant, ornament, element: elementText, style, reference, model, purpose: 'reroll' });
   } catch (err) {
     // A 402 means the shop is out of credit, not that this name is bad — tell the admin, since
     // until 2026-08-28 the only record of it was a line in a log file on the server.
