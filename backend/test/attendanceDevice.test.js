@@ -154,13 +154,15 @@ test('1. the stamp is the ARRIVAL time, not the device\'s clock — and lateness
   const userId = await mkStaff({ start: '09:00', grace: 0, rate: 100 });
   const pin = await mkPin(userId);
 
-  // A device whose clock is three hours slow. Under the old rule this punch would have been
-  // filed three hours ago; under the new one the device's opinion changes nothing.
+  // A device whose clock is ten minutes slow. Under the old rule this punch would have been
+  // filed ten minutes ago; under the arrival rule the device's opinion changes nothing.
+  // ⚠️ It must stay UNDER BUFFERED_AFTER_MS (30 min): anything older is read as a buffered
+  // backlog and keeps its finger time (tests 1b/1c) — three hours was the value until 2026-10-05.
   const nowLocal = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Baghdad', year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
   }).formatToParts(new Date()).reduce((a, p) => { a[p.type] = p.value; return a; }, {});
-  const wrongClock = new Date(Date.now() - 3 * 60 * 60 * 1000);
+  const wrongClock = new Date(Date.now() - 10 * 60 * 1000);
   const wrongLocal = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Baghdad', year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
@@ -201,6 +203,54 @@ test('1. the stamp is the ARRIVAL time, not the device\'s clock — and lateness
   );
   assert.equal(raw.length, 1);
   assert.equal(raw[0].ts, localStr);
+});
+
+/** 'YYYY-MM-DD HH:MM:SS' in Baghdad for an instant. */
+function baghdadStr(date) {
+  const p = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Baghdad', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+  }).formatToParts(date).reduce((a, x) => { a[x.type] = x.value; return a; }, {});
+  return `${p.year}-${p.month}-${p.day} ${p.hour === '24' ? '00' : p.hour}:${p.minute}:${p.second}`;
+}
+
+/**
+ * 2026-10-05: the K40 came back from a 28h outage and uploaded everything at 17:40, so six
+ * people who walked in at 09:08–09:15 were stamped 17:40 and charged 505 minutes. A punch that
+ * ARRIVES old is a buffered punch, and its device reading is the only evidence of the finger.
+ */
+test('1b. a BUFFERED punch (arrives hours late) keeps its finger time, not the arrival', async () => {
+  const userId = await mkStaff({ start: '00:00', end: '23:59', grace: 0, rate: 100 });
+  const pin = await mkPin(userId);
+  const fingerAt = new Date(Date.now() - 5 * 60 * 60 * 1000);   // 5h ago, in the device's memory
+  const punch = mkPunch(pin, baghdadStr(fingerAt));
+
+  const result = await ingest([punch]);
+  assert.equal(result.stored, 1);
+  assert.equal(result.buffered, 1);
+
+  const { rows } = await query(
+    `SELECT check_in_at FROM staff_attendance_records WHERE user_id = $1`, [userId]);
+  assert.equal(rows.length, 1);
+  assert.equal(new Date(rows[0].check_in_at).getTime(), punch.punched_at.getTime(),
+    'a buffered punch must be filed at its device reading');
+  const { rows: raw } = await query(
+    `SELECT punched_at FROM punch_raw WHERE device_sn = $1 AND device_pin = $2`,
+    [DEVICE_SN, String(pin)]);
+  assert.equal(new Date(raw[0].punched_at).getTime(), punch.punched_at.getTime());
+});
+
+test('1c. a punch older than the 72h ceiling is NOT trusted — arrival time is used', async () => {
+  const userId = await mkStaff({ start: '00:00', end: '23:59', grace: 0, rate: 100 });
+  const pin = await mkPin(userId);
+  const punch = mkPunch(pin, baghdadStr(new Date(Date.now() - 100 * 60 * 60 * 1000)));
+  const before = Date.now();
+  const result = await ingest([punch]);
+  assert.equal(result.buffered, 0);
+  const { rows } = await query(
+    `SELECT check_in_at FROM staff_attendance_records WHERE user_id = $1`, [userId]);
+  const stamped = new Date(rows[0].check_in_at).getTime();
+  assert.ok(stamped >= before, 'a reading that implausibly old must fall back to arrival');
 });
 
 test('2. re-ingesting the identical batch stores 0 and duplicates N', async () => {

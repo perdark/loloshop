@@ -761,10 +761,33 @@ async function applyPunch(client, punch, notices = null) {
  * exactly what happened to the 2026-08-30 backlog, and under this rule the whole day would
  * have collapsed onto 20:55 instead of replaying correctly.
  *
- * So: if an outage is ever longer than a few minutes, the honest repair is the admin's
- * `PATCH /admin/attendance/records/:id/override`, using `device_ts` on the punch — which is
- * still there for exactly this — as the evidence of what the finger actually did.
+ * ⚠️ AMENDED 2026-10-05 — A BUFFERED PUNCH KEEPS ITS FINGER TIME. The price above was paid in
+ * full the day the K40 came back from a 28h outage: the whole backlog arrived at 17:40, six
+ * workers who had really come in at 09:08–09:15 were stamped 17:40 = 505 minutes late = 505,000
+ * IQD each. So the rule is now split on HOW OLD the punch is on arrival: a punch that reaches
+ * us within `BUFFERED_AFTER_MS` of its device reading is live (a few seconds in normal
+ * operation) and keeps the arrival stamp, so a slightly wrong device clock still cannot move
+ * a تأخير; a punch OLDER than that was sitting in the device's memory, its device reading is
+ * the only evidence of when the finger touched, and it is used (`bufferedStamp`).
+ *
+ * ⚠️ WHAT THIS CANNOT TELL APART: a device whose clock is wrong by MORE than the threshold looks
+ * exactly like a buffered backlog. The owner verified the K40's clock within ~2s on 2026-09,
+ * so that trade was accepted; if the clock is ever wrong again, `device_ts` vs `received_at` on
+ * punch_raw shows it at a glance and the override endpoint repairs the day.
  */
+const BUFFERED_AFTER_MS = 30 * 60 * 1000;      // older than this on arrival = it was buffered
+const BUFFERED_MAX_MS = 72 * 60 * 60 * 1000;   // older than this = distrust the reading entirely
+
+/** The instant a punch should be filed at: its finger time when it was buffered, else arrival. */
+function stampFor(punch, receivedAt) {
+  const dev = punch.punched_at instanceof Date ? punch.punched_at : new Date(punch.punched_at);
+  const gap = receivedAt.getTime() - dev.getTime();
+  if (Number.isFinite(gap) && gap > BUFFERED_AFTER_MS && gap <= BUFFERED_MAX_MS) {
+    return { at: dev, buffered: true };
+  }
+  return { at: receivedAt, buffered: false };
+}
+
 async function ingestPunches(client, deviceSn, punches = [], rejects = []) {
   // One instant for the whole batch: two punches in the same POST arrived together, and
   // giving them microsecond-apart times would invent a precision this rule does not have.
@@ -772,6 +795,7 @@ async function ingestPunches(client, deviceSn, punches = [], rejects = []) {
   let stored = 0;
   let duplicate = 0;
   let rejected = 0;
+  let buffered = 0;
   const derived = { created: 0, extended: 0, moved_in: 0, ignored: 0, unmapped: 0 };
   // Things a human has to hear about — a break key that did nothing, a break that opened.
   // Handed back to the caller and delivered AFTER the commit; see lib/attendanceNotices.js.
@@ -790,6 +814,7 @@ async function ingestPunches(client, deviceSn, punches = [], rejects = []) {
     // A rolled-back punch must not leave its notice behind — the array is plain JS and
     // SAVEPOINT knows nothing about it.
     const noticeMark = notices.length;
+    const stamp = stampFor(punch, receivedAt);
     try {
       const { rows } = await client.query(
         `INSERT INTO punch_raw
@@ -801,7 +826,7 @@ async function ingestPunches(client, deviceSn, punches = [], rejects = []) {
           deviceSn,
           punch.device_pin,
           punch.device_ts,
-          receivedAt,
+          stamp.at,
           punch.raw_status ?? null,
           punch.raw_verify ?? null,
           punch.raw_line ?? null,
@@ -811,11 +836,12 @@ async function ingestPunches(client, deviceSn, punches = [], rejects = []) {
         duplicate += 1;
       } else {
         stored += 1;
+        if (stamp.buffered) buffered += 1;
         // `punched_at` is overridden here too, not just in the INSERT: applyPunch resolves
-        // the shift and the تأخير from it, so handing it the device's reading would derive
-        // the day from a clock we just decided not to trust.
+        // the shift and the تأخير from it, so it must see the SAME stamp that was stored —
+        // the arrival for a live punch, the finger time for a buffered one.
         const action = await applyPunch(
-          client, { ...punch, id: rows[0].id, punched_at: receivedAt }, notices
+          client, { ...punch, id: rows[0].id, punched_at: stamp.at }, notices
         );
         derived[action] = (derived[action] || 0) + 1;
       }
@@ -837,7 +863,7 @@ async function ingestPunches(client, deviceSn, punches = [], rejects = []) {
     [deviceSn]
   );
 
-  return { stored, duplicate, rejected, derived, notices };
+  return { stored, duplicate, rejected, buffered, derived, notices };
 }
 
 /** The lowest pin not already in staff_device_pins, starting at 1. */

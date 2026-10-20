@@ -106,7 +106,7 @@ router.post('/cdata', async (req, res) => {
     console.error('[iclock] notice delivery failed:', e.message)
   );
   console.log(
-    `[iclock] ${sn} stored=${counts.stored} dupe=${counts.duplicate} rejected=${counts.rejected} ` +
+    `[iclock] ${sn} stored=${counts.stored} dupe=${counts.duplicate} rejected=${counts.rejected} buffered=${counts.buffered} ` +
     `derived=${JSON.stringify(counts.derived)}`
   );
   // The device reads the number back as "how many did you take".
