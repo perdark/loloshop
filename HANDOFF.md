@@ -1362,6 +1362,13 @@ longer stranded on a branch · the laptop's loose credentials are filed in
 
 ## 🤔 OPEN DECISIONS + NEXT MOVES
 
+- **🔒 RETAIL BOOKING IS LOCKED ON PROD SINCE 2026-11-02 01:58** (owner asked; set from the box
+  because /admin was unreachable for him). Students without a rep can browse + fill the cart but
+  checkout/configure answer 423. Open it at `/admin` → الموقع → «قفل الحجز للطلاب المفرد», or on
+  the box: `node -e "require('./lib/retailBookingLock').setRetailBookingLock({active:false})"`
+  from `backend/`. Rep students and admin/staff custom orders are not affected. Pre-deploy dump:
+  `/root/loloshop-pre-retaillock-2026-11-02-0152.dump`.
+
 - **🔀 2026-10-04 — EVERYTHING AI IS ON SMARTAPI NOW (OpenRouter balance ran out).** Deployed with
   this push: الخط (SmartAPI-only, migration 112) · «لولو» for students + admin (`aiChat.complete` →
   `claude-sonnet-5`, 44/44 scenarios) · **«ChatGPT»** at `/staff/studio`, `/design-support/studio`,
