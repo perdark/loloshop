@@ -23,7 +23,17 @@ echo "==> frontend: install + build"
 # --hard` above has ALREADY run by then, the box's `git log` read as deployed while the served
 # frontend was two commits old, and it stayed that way for two days with nothing on any screen
 # saying so. A cold build costs ~90s; a silently stale frontend costs whatever it costs.
-cd frontend && rm -rf .next && npm ci && npm run build && cd ..
+# ⚠️ 2026-12-03: `rm -rf .next` failed with «cannot remove '.next/cache/images': Directory not
+# empty» — the LIVE loloshop-web writes its image-optimizer cache there while we delete. The
+# `&&` chain then skipped npm ci + build, PM2 reload ran from frontend/ and died, and the box
+# was left with no BUILD_ID behind a process serving from memory. `mv` is atomic, the running
+# process keeps its open files, and the old tree is deleted best-effort afterwards.
+cd frontend
+if [ -d .next ]; then mv .next ".next-old-$$"; fi
+rm -rf .next-old-* 2>/dev/null || true
+npm ci
+npm run build
+cd ..
 
 echo "==> PM2 reload"
 pm2 reload ecosystem.config.js --update-env
