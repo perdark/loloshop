@@ -15,6 +15,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { GREETING, SUGGESTIONS, useCountdown, useSupportChat } from "./SupportChatProvider";
 import { ChatBubble, TypingDots } from "./ChatBubble";
+import { LoloWithHat } from "@/components/season/LoloWithHat";
 import { LoloFace } from "./LoloFace";
 import { useCompactViewport, useVisualViewportBox, viewportBoxStyle } from "./useKeyboardInsetHeight";
 
@@ -85,7 +86,8 @@ export function SupportChat() {
       >
         {/* The mascot IS the launcher. A generic chat glyph was one more anonymous bubble in
             the corner; the face is the brand and it is what makes people tap it. */}
-        <LoloFace emotion={emotion} size={52} float />
+        {/* بطاقية الموسم على الراس — مخفية برّا الموسم (components/season/LoloWithHat.tsx) */}
+        <LoloWithHat emotion={emotion} size={52} float />
       </button>
     );
   }

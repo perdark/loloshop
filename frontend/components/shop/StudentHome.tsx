@@ -19,6 +19,9 @@ import { featuredFirst } from "@/lib/shop-sort";
 import type { ProductType, ShopFeed } from "@/lib/types";
 import { Button } from "@/components/ui/Button";
 import { FamilySlider } from "@/components/shop/FamilySlider";
+import { NewYearBanner } from "@/components/season/NewYearBanner";
+import { NewYearIntro } from "@/components/season/NewYearIntro";
+import { SnowPileSlot } from "@/components/season/SnowPileSlot";
 import { WhyLoloShop } from "@/components/shop/WhyLoloShop";
 import { VipPackageCard } from "@/components/shop/VipPackageCard";
 import { CohortProof } from "@/components/shop/CohortProof";
@@ -296,6 +299,8 @@ export function StudentHome({ initialFeed, initialMaintenance }: StudentHomeProp
           thing a student sees is a real cohort and a real number, because «هذا محل
           حقيقي لو حساب إنستغرام؟» is the question that has to be answered first.
           This is also the LCP element, and it is now present in the server HTML. */}
+      {/* موسم الكريسماس: «2027» يظهر ويرتفع، والقسم ينطوي فالصورة تصعد لمكانها */}
+      <NewYearIntro />
       <CohortProof graduates={feed.graduates} atTop />
 
       {/* تحية — the payoff for asking the name. Without a name it is still a
@@ -306,6 +311,11 @@ export function StudentHome({ initialFeed, initialMaintenance }: StudentHomeProp
         </h1>
         <p className="mt-0.5 text-[13.5px] text-[var(--shop-muted)]">{copy.greetSub}</p>
       </section>
+
+      {/* كريسماس ورأس السنة — مخفي خارج الموسم بالـCSS (app/season.css)، فالخادم والعميل
+          يرسمون نفس الشي ولا يصير اختلاف ترطيب. */}
+      <SnowPileSlot />
+      <NewYearBanner />
 
       {/* الوعد — D's single line of marketing, and it is all fear-answers. */}
       <p className="mt-4 flex items-center gap-2 rounded-[12px] bg-orange/10 px-4 py-3 text-[12.5px] font-bold leading-relaxed text-ink">

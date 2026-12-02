@@ -11,6 +11,7 @@ import { NotificationPermissionPrompt } from "@/components/NotificationPermissio
 import { ToasterProvider } from "@/components/providers/ToasterProvider";
 import Script from "next/script";
 import { APP_ONLY, buildGateScript } from "@/lib/app-gate";
+import { seasonBootScript } from "@/lib/season-boot";
 import "./globals.css";
 
 const amiri = Amiri({
@@ -145,6 +146,9 @@ export default function RootLayout({
         {APP_ONLY && (
           <script dangerouslySetInnerHTML={{ __html: buildGateScript() }} />
         )}
+        {/* ثيم الكريسماس (lib/season.ts) — `data-lolo-season` قبل أول رسم حتى الألوان ما
+            تومض. بالمتصفح مو بالخادم: صفحات ساكنة تنجمد على تاريخ البناء. */}
+        <script dangerouslySetInnerHTML={{ __html: seasonBootScript() }} />
         {/*
           Android's long-press context menu ("open image in new tab / copy link address")
           and the iOS drag-out-an-image gesture. NEITHER IS BLOCKABLE IN CSS — the

@@ -1,0 +1,227 @@
+/* ══ ثيم الكريسماس ورأس السنة 2027 (المالك 2026-11-30) ═════════════════════════════
+   نفس فكرة غراند لايان وختونة: كل شي تحت `html[data-lolo-season="newyear"]`
+   (سكربت الرأس lib/season-boot.ts + components/season/SeasonLayer.tsx، المفتاح بـ/admin).
+   ⚠️ محصور بـ`.app-chrome` = متجر الطلاب + الدخول والتسجيل. ⚠️ مو `.shop-paper`:
+      لوحة الإدارة تحمل نفس الكلاس، وأول نسخة لوّنت الإدارة بالغلط.
+
+   القرار، بعد 4 موكابات (الكانفاس «لولو شوب — رأس السنة 2027»): الموكاب ٣ «شمباني وذهب»،
+   البنفسجي صار **أحمر كريسماس**، و«أريد كريسماس أكثر»:
+     · ورق شمباني + حبر أحمر للأزرار والروابط + ذهبي للحدود والزينة + أخضر صنوبر للرسم بس.
+     · إكليل صنوبر بكرات تحت الترويسة، هولي وكرات ونجوم على حواف البطاقات، شجرة بالبانر.
+     · الرئيسية تفتح بـ«2027» يرتفع ويختفي والصورة تصعد لمكانها، وبعدها يبدأ الثلج.
+   ⛔ المالك: «لا تطيّح هدايا وأجراس» — الثلج بس يطيح.
+   التبديل بالتوكنز (`text-orange-ink`، `bg-orange-ink/10`…) فماكو مكوّن انلمس إلا للزينة.
+   تباين (محسوب oklch): الأحمر على الورق 6.5:1، الأبيض على الأحمر 7.5:1. الذهبي ما ينكتب بيه نص. */
+
+[data-lolo-season="newyear"] .app-chrome {
+  --ny-red: oklch(0.47 0.17 25);      /* #a51e24 */
+  --ny-red-deep: oklch(0.36 0.13 22); /* #72111b */
+  --ny-gold: oklch(0.74 0.12 80);     /* #d2a249 */
+  --ny-gold-hi: oklch(0.86 0.09 88);
+  --ny-pine: oklch(0.45 0.09 155);    /* #23643f */
+  --ny-paper: oklch(0.955 0.025 80);  /* #f9efde شمباني */
+  --ny-card: oklch(0.985 0.01 80);
+
+  --color-orange: var(--ny-gold);
+  --color-orange-light: var(--ny-gold-hi);
+  --color-orange-ink: var(--ny-red);
+  --color-amber: var(--ny-gold);
+  --color-peach: oklch(0.92 0.035 70);
+  --color-blush: oklch(0.95 0.02 60);
+  --color-cream: var(--ny-paper);
+  --color-beige: var(--ny-card);
+  --color-surface: var(--ny-card);
+  --color-line: oklch(0.86 0.04 80);
+
+  /* ورق شمباني بندف ذهبية خافتة — ملمس، مو رسمة */
+  background-color: var(--ny-paper);
+  background-image:
+    radial-gradient(circle, oklch(0.74 0.12 80 / .16) 1.4px, transparent 2px),
+    radial-gradient(circle, oklch(0.47 0.17 25 / .06) 1px, transparent 1.6px);
+  background-size: 46px 46px, 31px 31px;
+  background-position: 0 0, 15px 21px;
+}
+
+/* ── الأزرار: أحمر صافي بحلقة ذهبية (مثل الموكاب) بدل تدرّج البرتقالي ── */
+[data-lolo-season="newyear"] .app-chrome .bg-brand-gradient {
+  background-image: none;
+  background-color: var(--ny-red);
+}
+[data-lolo-season="newyear"] .app-chrome :is(a, button).bg-brand-gradient,
+[data-lolo-season="newyear"] .app-chrome :is(a, button).bg-orange-ink {
+  box-shadow: 0 0 0 2px var(--ny-paper), 0 0 0 3.5px var(--ny-gold);
+}
+
+/* ── صور القطع: إطار ذهبي رفيع ── */
+[data-lolo-season="newyear"] .app-chrome .tile-press figure {
+  box-shadow: 0 0 0 1px var(--ny-gold);
+}
+
+/* ── الترويسة: إكليل صنوبر بكرات حمراء وذهبية معلّق تحتها ── */
+[data-lolo-season="newyear"] .app-chrome header.sticky::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: -15px;
+  height: 18px;
+  pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 18'%3E%3Cpath d='M0 2 Q30 12 60 2 T120 2' fill='none' stroke='%2323643f' stroke-width='4.5' stroke-linecap='round'/%3E%3Cpath d='M0 2 Q30 12 60 2 T120 2' fill='none' stroke='%233d8a5c' stroke-width='1.6' stroke-dasharray='2 3' stroke-linecap='round'/%3E%3Cline x1='30' y1='7' x2='30' y2='10' stroke='%23d2a249' stroke-width='1'/%3E%3Ccircle cx='30' cy='13' r='3.6' fill='%23a51e24'/%3E%3Ccircle cx='29' cy='12' r='1' fill='%23fff' opacity='.6'/%3E%3Cline x1='90' y1='7' x2='90' y2='9' stroke='%23d2a249' stroke-width='1'/%3E%3Ccircle cx='90' cy='12' r='3' fill='%23d2a249'/%3E%3Ccircle cx='89.2' cy='11.2' r='.9' fill='%23fff' opacity='.7'/%3E%3C/svg%3E")
+    0 0 / 120px 18px repeat-x;
+  filter: drop-shadow(0 1px 1px rgba(60, 20, 10, 0.25));
+}
+
+/* ── عناصر الموسم: مخفية دائماً، وتظهر بالموسم بس — بلا اختلاف ترطيب ── */
+.xmas-hat,
+.ny-only {
+  display: none;
+}
+[data-lolo-season="newyear"] .app-chrome .ny-only {
+  display: block;
+}
+
+/* ── الطاقية: على الشعار وعلى لولو (لحد ما يوصل شعار الموسم من المالك) ── */
+[data-lolo-season="newyear"] .app-chrome .xmas-hat {
+  display: block;
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  width: var(--hat-w, 26px);
+  height: calc(var(--hat-w, 26px) * 0.8);
+  top: var(--hat-top, -9px);
+  inset-inline-end: var(--hat-x, -4px);
+  transform: rotate(var(--hat-rot, 18deg));
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 32'%3E%3Cpath d='M5 25 C9 10 20 3 31 6 C34 7 36 10 35 14 C30 11 24 12 21 15 C17 19 16 23 16 25 Z' fill='%23a51e24'/%3E%3Cpath d='M21 15 C24 12 30 11 35 14' stroke='%2372111b' stroke-width='1.2' fill='none'/%3E%3Crect x='2' y='23' width='22' height='7' rx='3.5' fill='%23ffffff' stroke='%23e9dcd6' stroke-width='.8'/%3E%3Ccircle cx='35' cy='15.5' r='4' fill='%23ffffff' stroke='%23e9dcd6' stroke-width='.8'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  filter: drop-shadow(0 1px 1.5px rgba(60, 10, 15, 0.3));
+}
+/* على راس لولو: البريم على قبة الراس (~33% من فوق)، بالنص، ميلان خفيف. نسب من حجم الوجه. */
+[data-lolo-season="newyear"] .app-chrome .xmas-hat--head {
+  width: 64%;
+  height: 51%;
+  top: -15%;
+  left: 17%;
+  right: auto;
+  transform: rotate(-9deg);
+}
+
+/* ── افتتاحية الرئيسية (components/season/NewYearIntro.tsx) ──
+   «✦ سنة سعيدة ✦ / 2027» يظهر، يرتفع ويختفي (2 ث)، والقسم كله ينطوي (2.4 ث) فصورة
+   الدفعة تصعد لمكانها. مرة وحدة بالجلسة: `data-lolo-intro-seen` على <html>. */
+[data-lolo-season="newyear"] .app-chrome .ny-intro {
+  max-height: 180px;
+  overflow: hidden;
+  text-align: center;
+  animation: nyCollapse 0.75s cubic-bezier(.65, 0, .35, 1) calc(var(--ny-wait, 0s) + 2.4s) forwards;
+}
+/* أول فتحة بالجلسة: شاشة البداية مال المتجر (SplashIntro، 2.7 ث) تغطّي الافتتاحية، فتستنّاها */
+[data-lolo-splash] { --ny-wait: 2.7s; }
+/* نفس الحركة بالسلة (CartChristmasIntro) — مرة بالجلسة، مفتاحها بالـsessionStorage مالته */
+[data-lolo-season="newyear"] .app-chrome .ny-cart-intro {
+  max-height: 150px;
+  overflow: hidden;
+  text-align: center;
+  animation: nyCollapse 0.75s cubic-bezier(.65, 0, .35, 1) calc(var(--ny-wait, 0s) + 2.4s) forwards;
+}
+[data-lolo-season="newyear"][data-lolo-intro-seen] .app-chrome .ny-intro {
+  display: none;
+}
+.ny-year {
+  animation: nyYearIn 0.9s cubic-bezier(.16, 1, .3, 1) var(--ny-wait, 0s) both, nyYearOut 0.6s cubic-bezier(.55, 0, 1, .45) calc(var(--ny-wait, 0s) + 2s) forwards;
+}
+@keyframes nyYearIn {
+  from { opacity: 0; transform: translateY(18px) scale(.85); letter-spacing: 12px; }
+  to { opacity: 1; transform: none; letter-spacing: 0; }
+}
+@keyframes nyYearOut {
+  to { opacity: 0; transform: translateY(-40px) scale(1.12); filter: blur(4px); }
+}
+@keyframes nyCollapse {
+  to { max-height: 0; opacity: 0; }
+}
+
+/* ── الثلج: canvas وحدة فوق الشاشة (components/season/XmasSnow.tsx) ──
+   فوق الترويسة والشريط السفلي (z-40) وتحت النوافذ (z-50). بلا أي لمس.
+   يبين بهدوء؛ بأول زيارة للرئيسية يستنّى الافتتاحية تخلص (`--snow-delay`). */
+.xmas-snow {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  pointer-events: none;
+  opacity: 0;
+  animation: nyFadeIn 1.2s ease-out var(--snow-delay, 0.2s) forwards;
+}
+@keyframes nyFadeIn {
+  to { opacity: 1; }
+}
+
+/* كومة الثلج فوق بانر الموسم: canvas بـ.ny-snow-pile قبل البطاقة (XmasSnow يرسم). برّا الموسم مخفي. */
+.ny-snow-pile { display: none; }
+[data-lolo-season="newyear"] .app-chrome .ny-snow-pile { display: block; position: relative; height: 0; pointer-events: none; z-index: 4; }
+
+/* ── زينة عشوائية على حواف البطاقات والأزرار (components/season/XmasDecor.tsx) ── */
+[data-lolo-season="newyear"] {
+  --xmas-holly: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 20'%3E%3Cpath d='M14 11C10 4 4 4 1.5 7c2 .3 2.5 1.6 1.6 2.8 1.6-.1 2.5 1 2 2.4C8 12.6 11 12.4 14 11z' fill='%2323643f'/%3E%3Cpath d='M14 11c4-7 10-7 12.5-4-2 .3-2.5 1.6-1.6 2.8-1.6-.1-2.5 1-2 2.4C20 12.6 17 12.4 14 11z' fill='%233d8a5c'/%3E%3Ccircle cx='12.4' cy='12.6' r='2.3' fill='%23c4262d'/%3E%3Ccircle cx='15.8' cy='12.8' r='2.3' fill='%23a51e24'/%3E%3Ccircle cx='14' cy='15.6' r='2.3' fill='%23c4262d'/%3E%3C/svg%3E");
+  --xmas-bauble: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 28'%3E%3Cpath d='M12 0v5' stroke='%23d2a249' stroke-width='1.2'/%3E%3Crect x='9' y='4.5' width='6' height='4' rx='1' fill='%23d2a249'/%3E%3Ccircle cx='12' cy='18' r='9.5' fill='%23a51e24'/%3E%3Cpath d='M3.5 17.5c3 2 14 2 17 0' stroke='%23d2a249' stroke-width='1.3' fill='none'/%3E%3Cellipse cx='8.5' cy='14' rx='2.2' ry='3' fill='%23fff' opacity='.35' transform='rotate(-25 8.5 14)'/%3E%3C/svg%3E");
+  --xmas-star: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2.5l2.7 5.9 6.4.7-4.8 4.3 1.4 6.3L12 16.5l-5.7 3.2 1.4-6.3-4.8-4.3 6.4-.7z' fill='%23d2a249' stroke='%23b8862f' stroke-width='.8' stroke-linejoin='round'/%3E%3Cpath d='M10.2 8.8l1.2-2.6' stroke='%23f6dea4' stroke-width='1.2' stroke-linecap='round'/%3E%3C/svg%3E");
+  --xmas-gift: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='3.5' y='9' width='17' height='12' rx='1.5' fill='%23a51e24'/%3E%3Crect x='2.5' y='6.5' width='19' height='4' rx='1' fill='%23c4262d'/%3E%3Crect x='11' y='6.5' width='2' height='14.5' fill='%23d2a249'/%3E%3Cpath d='M12 6.5C9.5 2.5 6 3.5 7 6c.4 1 2.6.5 5 .5zM12 6.5c2.5-4 6-3 5-.5-.4 1-2.6.5-5 .5z' fill='%23d2a249'/%3E%3C/svg%3E");
+  --xmas-gift2: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='3.5' y='9' width='17' height='12' rx='1.5' fill='%2323643f'/%3E%3Crect x='2.5' y='6.5' width='19' height='4' rx='1' fill='%233d8a5c'/%3E%3Crect x='11' y='6.5' width='2' height='14.5' fill='%23c4262d'/%3E%3Cpath d='M12 6.5C9.5 2.5 6 3.5 7 6c.4 1 2.6.5 5 .5zM12 6.5c2.5-4 6-3 5-.5-.4 1-2.6.5-5 .5z' fill='%23c4262d'/%3E%3C/svg%3E");
+  --xmas-bell: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='3.2' r='2' fill='%23a51e24'/%3E%3Cpath d='M12 4.5c-4 0-6 3.2-6 7v3.6L4 17.6h16l-2-2.5v-3.6c0-3.8-2-7-6-7z' fill='%23d2a249'/%3E%3Cpath d='M4 17.6h16' stroke='%23b8862f' stroke-width='1.6' stroke-linecap='round'/%3E%3Ccircle cx='12' cy='19.8' r='1.9' fill='%23b8862f'/%3E%3Cpath d='M9 7.8c-.9.9-1.3 2-1.4 3.2' stroke='%23f6dea4' stroke-width='1.2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+  --xmas-bow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 28'%3E%3Cg fill='%23a51e24'%3E%3Cpath d='M20 13 C13 3 3 3 3 11 C3 18 12 18 20 13 Z'/%3E%3Cpath d='M20 13 C27 3 37 3 37 11 C37 18 28 18 20 13 Z'/%3E%3Cpath d='M18 14 L12 27 L16 25 L18 27 Z M22 14 L28 27 L24 25 L22 27 Z'/%3E%3C/g%3E%3Ccircle cx='20' cy='13' r='3.6' fill='%23d2a249'/%3E%3C/svg%3E");
+}
+[data-lolo-season="newyear"] [data-xmas-rel] { position: relative; }
+[data-lolo-season="newyear"] [data-xmas-orn]::before {
+  content: "";
+  position: absolute;
+  z-index: 3;
+  top: calc(var(--xs, 18px) * -0.55);
+  width: var(--xs, 18px);
+  height: var(--xs, 18px);
+  background: center / contain no-repeat;
+  transform: rotate(var(--xt, 0deg));
+  filter: drop-shadow(0 1px 1.5px rgba(60, 10, 15, 0.28));
+  pointer-events: none;
+  animation: nyOrnIn 0.5s cubic-bezier(.16, 1, .3, 1) both;
+  animation-delay: var(--xd, 0s);
+}
+[data-lolo-season="newyear"] [data-xmas-orn="holly"]::before  { background-image: var(--xmas-holly); height: calc(var(--xs, 18px) * 0.72); top: calc(var(--xs, 18px) * -0.4); }
+[data-lolo-season="newyear"] [data-xmas-orn="bauble"]::before { background-image: var(--xmas-bauble); height: calc(var(--xs, 18px) * 1.15); top: calc(var(--xs, 18px) * -0.3); }
+[data-lolo-season="newyear"] [data-xmas-orn="star"]::before   { background-image: var(--xmas-star); }
+[data-lolo-season="newyear"] [data-xmas-orn="gift"]::before   { background-image: var(--xmas-gift); }
+[data-lolo-season="newyear"] [data-xmas-orn="gift2"]::before  { background-image: var(--xmas-gift2); }
+[data-lolo-season="newyear"] [data-xmas-orn="bell"]::before   {
+  background-image: var(--xmas-bell);
+  transform-origin: 50% 8%;
+  animation: nyOrnIn 0.5s cubic-bezier(.16, 1, .3, 1) both, nyBell 3.4s ease-in-out infinite;
+  animation-delay: var(--xd, 0s), calc(var(--xd, 0s) + 0.6s);
+}
+[data-lolo-season="newyear"] [data-xmas-orn="bow"]::before    { background-image: var(--xmas-bow); height: calc(var(--xs, 18px) * 0.7); top: calc(var(--xs, 18px) * -0.38); }
+[data-lolo-season="newyear"] [data-xmas-side="s"]::before { inset-inline-start: var(--xp, 14%); }
+[data-lolo-season="newyear"] [data-xmas-side="e"]::before { inset-inline-end: var(--xp, 14%); }
+[data-xmas-size="1"] { --xs: 15px; } [data-xmas-size="2"] { --xs: 18px; } [data-xmas-size="3"] { --xs: 21px; }
+[data-xmas-pos="1"] { --xp: 7%; } [data-xmas-pos="2"] { --xp: 15%; } [data-xmas-pos="3"] { --xp: 24%; }
+[data-xmas-tilt="1"] { --xt: -16deg; } [data-xmas-tilt="2"] { --xt: -7deg; } [data-xmas-tilt="3"] { --xt: 6deg; } [data-xmas-tilt="4"] { --xt: 15deg; }
+[data-xmas-delay="1"] { --xd: 0.1s; } [data-xmas-delay="2"] { --xd: 0.4s; } [data-xmas-delay="3"] { --xd: 0.8s; }
+[data-xmas-orn="bauble"][data-xmas-tilt], [data-xmas-orn="bell"][data-xmas-tilt] { --xt: 0deg; }
+
+/* ⛔ المالك 2026-11-30: الزينة «مو على الكلام ولا على النقاط، ومو جنب النص». أيقونات العناوين
+   وخيوط زوايا الترويسة (كانت تطلع فوق الكلام وقت السكرول) انشالت. الزينة بس على حواف البطاقات
+   (نصها برّا) وبالفوتر وبالبانر. */
+
+@keyframes nyBell {
+  0%, 55%, 100% { rotate: 0deg; }
+  62% { rotate: 14deg; }
+  70% { rotate: -11deg; }
+  78% { rotate: 7deg; }
+  86% { rotate: -4deg; }
+}
+@keyframes nyOrnIn {
+  from { opacity: 0; translate: 0 -6px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-lolo-season="newyear"] [data-xmas-orn]::before,
+  .ny-year,
+  .xmas-snow { animation: none !important; opacity: 1; }
+  [data-lolo-season="newyear"] .app-chrome :is(.ny-intro, .ny-cart-intro) { display: none; }
+}

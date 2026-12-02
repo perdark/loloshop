@@ -11,6 +11,7 @@ const devices = require('../controllers/attendanceDeviceController');
 const customOrders = require('../controllers/adminCustomOrderController');
 const payouts = require('../controllers/payoutController');
 const { setRetailBookingLock } = require('../lib/retailBookingLock');
+const { setSeasonTheme } = require('../lib/seasonTheme');
 const discounts = require('../controllers/discountController');
 const { imageUpload, imageUploadLimit, validateUploadedImage } = require('../lib/upload');
 const { gatewayStatus } = require('../lib/otp');
@@ -161,6 +162,16 @@ router.patch('/retail-booking', async (req, res) => {
     return res.status(400).json({ error: 'الرسالة طويلة جداً (الحد 300 حرف)', code: 'ERR_VALIDATION' });
   }
   res.json({ data: await setRetailBookingLock({ active: req.body?.active, message_ar: msg }) });
+});
+
+// Site settings — ثيم رأس السنة: mode auto (15/12→7/1) · on · off (lib/seasonTheme.js).
+router.patch('/season', async (req, res) => {
+  try {
+    res.json({ data: await setSeasonTheme({ mode: req.body?.mode }) });
+  } catch (e) {
+    if (e.status === 400) return res.status(400).json({ error: e.message, code: 'ERR_VALIDATION' });
+    throw e;
+  }
 });
 
 // Money gate — reveal secret for TV/dashboard IQD amounts (hidden by default).

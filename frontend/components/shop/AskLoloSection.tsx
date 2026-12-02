@@ -32,7 +32,7 @@
 
 import Link from "next/link";
 import { SUGGESTIONS, useSupportChat } from "./SupportChatProvider";
-import { LoloFace } from "./LoloFace";
+import { LoloWithHat } from "@/components/season/LoloWithHat";
 
 export function AskLoloSection() {
   const { unavailable, emotion } = useSupportChat();
@@ -48,7 +48,7 @@ export function AskLoloSection() {
           href="/lolo"
           className="flex items-center gap-4 px-5 pb-3 pt-5 transition active:opacity-80 sm:px-7 sm:pt-7"
         >
-          <LoloFace
+          <LoloWithHat
             emotion={emotion}
             size={84}
             float

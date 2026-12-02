@@ -3,6 +3,7 @@ const { authRequired, requireRole, optionalAuth } = require('../middleware/auth'
 const { imageUpload, imageUploadLimit, validateUploadedImage } = require('../lib/upload');
 const c = require('../controllers/catalogController');
 const { getRetailBookingLock } = require('../lib/retailBookingLock');
+const { getSeasonTheme } = require('../lib/seasonTheme');
 
 // Public-ish (auth optional for role pricing)
 router.get('/shop', optionalAuth, c.getShop);                      // packages + products grouped by type
@@ -13,6 +14,11 @@ router.get('/promo', c.getPromo);                                  // discount p
 router.get('/maintenance', c.getMaintenance);                      // maintenance-mode flag (public, no auth)
 router.get('/retail-booking', async (req, res) => {                // «الحجز مقفول للمفرد» flag (public, no auth)
   res.json({ data: await getRetailBookingLock() });
+});
+
+router.get('/season', async (req, res) => {                        // ثيم الكريسماس (public, no auth, decoration only)
+  res.set('Cache-Control', 'public, max-age=60');
+  res.json({ data: await getSeasonTheme() });
 });
 
 // Everything below is admin-only

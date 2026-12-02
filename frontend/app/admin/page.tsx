@@ -8,6 +8,7 @@ import { PromoControl } from "@/components/admin/PromoControl";
 import { DiscountRestorePanel } from "@/components/admin/DiscountRestorePanel";
 import { DiscountStartPanel } from "@/components/admin/DiscountStartPanel";
 import { MaintenanceControl } from "@/components/admin/MaintenanceControl";
+import { SeasonControl } from "@/components/admin/SeasonControl";
 import { RetailBookingControl } from "@/components/admin/RetailBookingControl";
 import { AnalyticsAsk } from "@/components/admin/AnalyticsAsk";
 import { OtpGatewayStatus } from "@/components/admin/OtpGatewayStatus";
@@ -741,6 +742,9 @@ export default function AdminDashboardPage() {
         <RetailBookingControl />
         <div className="mt-6">
           <MaintenanceControl />
+        </div>
+        <div className="mt-6">
+          <SeasonControl />
         </div>
       </section>
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { CartChristmasIntro } from "@/components/season/CartChristmasIntro";
 import Image from "next/image";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -415,6 +416,8 @@ export default function CartPage() {
   return (
     <div className="space-y-4 pb-36">
       <BackLink />
+      {/* الموسم: «2027» يرتفع، وكارت تهنئة باسم الطالب ولولو بطاقية — مخفي برّا الموسم */}
+      <CartChristmasIntro />
 
       <div className="flex items-center justify-between gap-2">
         <h1 className="font-display-ar text-2xl font-bold text-ink">سلة التسوق</h1>

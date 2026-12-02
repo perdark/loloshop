@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* ثيم الكريسماس — كله تحت html[data-lolo-season="xmas"], محصور بمتجر الطلاب */
+@import "./season.css";
 
 @theme {
   /* --- Brand: warm coral orange (primary) — matches official logo circle --- */

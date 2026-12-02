@@ -135,8 +135,9 @@ export function StudentNav() {
         style={{ viewTransitionName: "student-header" }}
       >
         <div className="mx-auto flex max-w-lg items-center gap-3 px-4 py-2.5 md:max-w-3xl lg:max-w-6xl">
-          <Link href="/" aria-label="لولو شوب — الرئيسية" className="shrink-0">
+          <Link href="/" aria-label="لولو شوب — الرئيسية" className="xmas-logo relative shrink-0">
             <BrandMark size={36} />
+            <span className="xmas-hat" aria-hidden="true" />
           </Link>
 
           {/* Search is a BUTTON, not an input: the field itself lives on /shop,
