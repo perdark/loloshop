@@ -94,6 +94,18 @@
     center / contain no-repeat;
   filter: drop-shadow(0 1px 1.5px rgba(60, 10, 15, 0.3));
 }
+/* على الشعار بالترويسة (BrandMark 36px). ⚠️ الدائرة المرسومة بـlogo.png بس 29%–71% من المربع
+   (~15px، مقيسة بالبكسل 2026-12-03)، فالقيم العامة فوك كانت تطيّر الطاقية فوك يسار المربع بعيد
+   عن الدائرة. هنا البريم على قمة الدائرة والكتابة «lolo» تبقى باينة. left فيزيائي: الشعار ما ينقلب بالـRTL. */
+[data-lolo-season="newyear"] .app-chrome .xmas-logo .xmas-hat {
+  width: 20px;
+  height: 16px;
+  top: -4px;
+  /* ⚠️ لا تضيف `inset-inline-end: auto`: بالـRTL هي نفسها `left` وتلغي السطر هذا. */
+  left: 7px;
+  right: auto;
+  transform: rotate(-12deg);
+}
 /* على راس لولو: البريم على قبة الراس (~33% من فوق)، بالنص، ميلان خفيف. نسب من حجم الوجه. */
 [data-lolo-season="newyear"] .app-chrome .xmas-hat--head {
   width: 64%;
