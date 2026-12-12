@@ -14,6 +14,752 @@ written against an uncommitted tree; **(d)** committed it, so that caveat is dis
 
 ---
 
+## 2026-12-12 — 🧹 HANDOFF.md snapshot before the trim (verbatim, last edited ~2026-10)
+
+Everything below was the auto-loaded HANDOFF.md until 2026-12-12 (1,596 lines). The landmines moved to
+`docs/LANDMINES.md`; the rest is kept here unchanged. **A snapshot, not current state.**
+
+### 📍 WHERE THE TREE IS — 2026-08-16
+
+Verified against git and against BOTH boxes over SSH this session. Store/push rows below were
+last verified 2026-08-10 and are unchanged.
+
+| | |
+|---|---|
+| **Server** | 🚚 **MOVED to `169.58.114.255` (8 GB, shared with RevoArt) on 2026-08-16.** Fronted by RevoArt's `supabase-caddy`, not nginx. Full detail in the 2026-08-16 PROGRESS entry. ⚠️ **The old 2 GB box `142.93.110.202` is GONE as of 2026-08-27** — it still answers ICMP (provider edge) but 22/80/443 are all filtered: powered off or destroyed. **There is NO rollback box anymore.** Anything that box still served (the stale-DNS forwarder, ForMe on :3100) is down with it. Verified 2026-08-27: `lolo-shop96.com` site 200 + `/api/health` 200 on the new box, so production is unaffected. |
+| `origin/main` | `6d97196` — pushed 2026-08-25, CI green on all three jobs, **auto-deployed** and verified live (migrations 086·087·088·089 applied, site + API 200, 0 marketing opt-ins as expected). Carries: «ابدأ الخصومات», `/admin/app` (app stats + push composer), the admin notification bell, and the student notification opt-in. |
+| Eleven-bug tracks | **ALL ELEVEN CLOSED IN CODE.** Deployed: 2·3 (C) · 9·10·11 (A) · 4·5·6 (B) · **7** · **8 part 1**. On `fix/admin-presence-panel`, **unmerged**: **bug 1** + **bug 8 parts 2·3·4**. *(This row said «1, 7, 8 NOT started» until 2026-08-15; 7 and 8-part-1 shipped on 2026-08-14.)* |
+| Migration 077 | ✅ applied to prod AND the dev DB — 3,311 prod rows retired to `skipped` |
+| Migration 080 | ✅ **applied to prod 2026-08-14** — 459 plates moved to their own column, **0** left in `customer_image_url`, 1,885 student photos intact |
+| Migration 078 | ⚠️ **applied to the DEV DB only** — the AI assistant's `ai_chat_messages`. It is in `db/schema.sql` too, so the next prod `npm run migrate` creates it. **Run it in the same deploy as the code:** until the table exists the cap check throws and both assistant endpoints 500 (the rest of the site is unaffected — nothing else reads that table). |
+| Android | **v1.0.4 (versionCode 5) IN PRODUCTION REVIEW** — deep links + GPS + push in one review |
+| iOS | **1.0.4 (build 1786309948) SUBMITTED — «Waiting for Review»** (2026-08-10, ≤48h) |
+| Android push | ✅ working end to end — **160 device tokens on prod** |
+| K40 / ADMS | ⚠️ **ALREADY ON `main` AND DEPLOYED** since 2026-08-29 16:58 UTC (`4f8bb3f`), migration 094 applied, all five tables live and EMPTY. ✅ **The proxy now routes `/iclock/*` to the API (2026-08-30) — until that day it 404'd into Next.js and five workers fingerprinted into nothing.** Still inert because **no serial is registered**, which is now the only remaining blocker on the code side. `PROGRESS.md`'s older entry still says "deliberately not deployed" — it is stale. Proven against the real K40 on 2026-08-29 over a temporary tunnel; what is NOT deployed is `ffcb0ce` (status keys + the break-policy change). |
+| iOS push | ✅ **WORKS END TO END — proven on a real iPhone 2026-08-29 21:57.** The cause was never the entitlement, the APNs key or the provisioning profile: Capacitor's iOS template ships no `didRegisterForRemoteNotificationsWithDeviceToken`, so AppDelegate took the APNs token and dropped it — `register()` succeeded and the plugin fired NEITHER `registration` NOR `registrationError`, which is why `push_register_errors` was empty. Fixed by `cb91f8d`, shipped as **1.0.5**. Tokens went **0 → 5 in half an hour**, including two real students who updated on their own. ⚠️ What limits push now is REACH, not delivery: 165 tokens against 2,249 retail accounts, so a broadcast physically reaches ~7%. |
+| Backend tests | **508/508 on `main`** (2026-08-25, after the discount-round + app-console merge; 479 before it). The `app-open` failure the row below described now PASSES; it was flaky, not broken. Kept because it will likely flap again:  `app-open: a ping inside the session window does NOT count a second open`, `test/adminConsole.test.js:371`, failed on 2026-08-21 and **reproduced on clean `main`** — so if you see it fail, it is not your change. Older rows said 266/275 and 467/467; the suite keeps growing. ⚠️ Run from `backend/` as `node --test test/*.test.js` — see the landmine below; the old `test/` and bare forms both misbehave on Node 26. |
+| Prod DB backup | ✅ `~/Desktop/_private/loloshop-db/loloshop-prod-2026-08-25.dump` — 5.2 MB, taken before the 086-089 deploy, contents verified on the box. ⚠️ **Restore it ON THE SERVER**: it is pg_dump format v1.16 and the laptop's `pg_restore` refuses it («unsupported version (1.16) in file header»). The 08-14 and 08-24 dumps are still there. |
+
+**Both platforms are now on the same version (1.0.4) carrying the same three features.**
+
+✅ **Both are live on the store, and iOS push is proven on a real phone (2026-08-29).** iOS
+**1.0.5** is the build that matters — 1.0.4 carried the entitlement and still could not register.
+This paragraph previously said no store build had been opened on a phone; that is finished.
+
+**Prod VPS is `169.58.114.255` since 2026-08-16** — the 8 GB box, which LoloShop now SHARES
+with **RevoArt**. ⚠️ That means the `revo` host in `~/.ssh/config` is the same machine, not a
+different project as this file said for months; RevoArt's Supabase stack and its `supabase-caddy`
+(which owns :80/:443 and fronts LoloShop) live there too, so a careless `docker`, `ufw` or
+Caddyfile change hits a second production site. ⚠️ **`142.93.110.202` IS GONE (verified 2026-08-27)** — powered off or
+destroyed. It pings but 22/80/443 are filtered. It is **no longer a rollback**, and the
+stale-DNS forwarder it ran is dead. Do not plan around it.
+⚠️ The prod frontend has **no `.env`** — it reads **`.env.local`**; server-only vars
+there are read at request time, so `pm2 restart loloshop-web --update-env` is enough, **no
+rebuild** (unlike `NEXT_PUBLIC_*`, which is inlined at build time).
+
+### 🔑 Where the credentials are
+
+Both prod push secrets live in **`/etc/loloshop/`**, deliberately outside the git checkout so a
+deploy cannot clobber them and they can never be committed:
+`AuthKey_72D98R3MFC.p8` (APNs) and `fcm-service-account.json` (FCM). The laptop's copies — plus
+the App Store Connect API key Codemagic uploads with — are in
+**`~/Desktop/_private/loloshop-credentials/`**, which has its own `README.md` naming each file.
+
+⚠️ **An Apple `.p8` downloads exactly once. Never delete those files.** The two `.p8`s look
+identical (both EC private keys) and are told apart only by which console issued them:
+`72D98R3MFC` is **APNs** (developer.apple.com → Keys); `WLABBTJQT2` is the **App Store Connect
+API key** (App Store Connect → Users and Access → Integrations) and has nothing to do with push.
+
+**Prod VPS is `169.58.114.255` since 2026-08-16** — the 8 GB box, which LoloShop now SHARES
+with **RevoArt**. ⚠️ That means the `revo` host in `~/.ssh/config` is the same machine, not a
+different project as this file said for months; RevoArt's Supabase stack and its `supabase-caddy`
+(which owns :80/:443 and fronts LoloShop) live there too, so a careless `docker`, `ufw` or
+Caddyfile change hits a second production site. ⚠️ **`142.93.110.202` IS GONE (verified 2026-08-27)** — powered off or
+destroyed. It pings but 22/80/443 are filtered. It is **no longer a rollback**, and the
+stale-DNS forwarder it ran is dead. Do not plan around it.
+⚠️ The prod frontend has **no `.env`** — it reads **`.env.local`**; server-only vars
+there are read at request time, so `pm2 restart loloshop-web --update-env` is enough, **no
+rebuild** (unlike `NEXT_PUBLIC_*`, which is inlined at build time).
+
+---
+
+### 🚢 SHIP QUEUE — both binaries built, both awaiting a human
+
+Owner decision 2026-08-08 was that links + staff GPS + push ride one binary per platform. That
+held for Android 1.0.4 and for iOS 1.0.4. **All three features are now in both binaries** — the
+code side of this queue is closed.
+
+| Blocker | Android 1.0.4 (code 5) | iOS 1.0.4 (build 1786309948) |
+|---|---|---|
+| **Deep links** (`/join/` · `/s/ /w/ /d/`) | ✅ in the binary; **tap→app verified on a real phone** on 1.0.3 | ✅ `associated-domains` entitlement in the uploaded build |
+| **Staff GPS** (بصمة) | ✅ permission in the binary | ✅ usage string in the uploaded build |
+| **Push notifications** | ✅ `google-services.json` compiled in; backend sends | ✅ `aps-environment` in the build; APNs key live on prod |
+
+**Both `.well-known` manifests are LIVE and verified** on the apex *and* `www`, HTTP 200,
+`application/json`, zero redirects — which also **closes the `www` landmine** below.
+
+**Both platforms are submitted and waiting. What is left is not code:**
+
+1. ⚠️ **PRESS RELEASE ON BOTH — approval does NOT publish either one.** This trap now exists
+   twice, for different reasons, and both land on the same person:
+   · **Android** — «النشر المُدار» (managed publishing) is ON.
+   · **iOS** — the version is set to **«Manually release this version»**.
+   Both will sit looking like "still in review" when they are actually approved and waiting.
+2. Install from a **store track** on a real phone and confirm links + push actually fire.
+
+**Both `.well-known` manifests are LIVE and verified** on the apex *and* `www`, HTTP 200,
+`application/json`, zero redirects — which also **closes the `www` landmine** below.
+
+- **Deploy is AUTOMATIC on merge to `main`.** `.github/workflows/ci.yml:46-58` runs
+  `scripts/deploy.sh` over SSH once the backend + frontend jobs pass — no laptop, no manual SSH.
+  ⚠️ Both jobs run `npm audit --omit=dev --audit-level=moderate`, so **a new dependency carrying
+  an advisory blocks the deploy**, not just the tests. *(This is exactly why push added **zero**
+  npm packages — `backend/lib/push.js` speaks FCM HTTP v1 and APNs HTTP/2 on Node's own `crypto`
+  and `http2`. Keep it that way; `firebase-admin` would put ~40 transitive packages permanently
+  inside the deploy gate.)*
+- **Nothing about the web half needs a store**, and that now covers the notification opt-in
+  too: «الإشعارات» on `/account` is web code inside the WebView shells, so it reached every
+  already-installed app the moment `6d97196` deployed. **No new binary was needed and none is
+  needed** — nothing in `AndroidManifest.xml` or the iOS entitlements changed.
+- **Nothing about the web half needs a store.** The shells are remote-URL WebViews, so `/join`,
+  the rep directory and the `/get-app` copy reach *already-installed* apps the moment the site
+  deploys. A student with the app can join via `/login` → «ادخل مع ممثلك» **today**. Only
+  `AndroidManifest.xml` and the iOS entitlements need a binary — the binary just adds "tapping
+  the WhatsApp link opens the app" on top of a door that already works.
+
+### Release runbook — the order that works
+
+1. **Owner, first, ~15 min in a browser** (everything downstream blocks on these):
+   Associated Domains **and** Push Notifications capability on the `com.loloshop96.app` App ID ·
+   Firebase project → `google-services.json` → commit to `frontend/android/app/` ·
+   APNs `.p8` key → **download it and put it in the prod backend `.env`**.
+   ⚠️ The `.p8` does NOT go to Firebase for this app. iOS talks to Apple directly, because
+   routing it through FCM would need the Firebase SDK inside an Xcode project that Codemagic
+   regenerates on every run — the same trap the privacy strings already live in. Firebase is
+   **Android-only** here. Full reasoning at the top of `backend/lib/push.js`.
+2. Merge to `main` → CI auto-deploys → **students unblocked, no store involved**.
+   ⚠️ **Run the migration after that deploy** — `npm run migrate` applies `db/schema.sql`, which
+   carries 077's columns *and* its flood-guard backfill. Or
+   `npm run migrate:file db/migrations/077_push_notifications.sql`. Nothing pushes until FCM/APNs
+   credentials exist, so the order of these two is safe either way. The same `npm run migrate`
+   also creates **078**'s `ai_chat_messages` — the AI assistant's ledger *and* rate limiter, so
+   its endpoints 500 until the table exists.
+   ⚠️ **Apply `docs/patches/codemagic-ios-push-capability.patch` to `ios-appstore`** before
+   step 4 — without `aps-environment` in the entitlements, iOS registration fails on device from
+   a build that succeeded. See `docs/patches/README.md`.
+3. **Android binary — owner decision 2026-08-08: built by hand on the laptop, ~20 min.** No
+   Android CI exists and none is wanted. Bump `versionCode 3 → 4` and `versionName` in
+   `frontend/android/app/build.gradle:10-11`, `npx cap sync android`, gradle bundle release
+   (keystore is local, read from `frontend/android/gradle.properties`), upload.
+4. **iOS binary — start Codemagic by hand on `ios-appstore`**; there is no `triggering:` block,
+   so pushing starts nothing. ⚠️ `ios-appstore` is behind `main` and its lockfile is desynced —
+   `npm install` in `frontend/` before merging.
+5. **Verify on a real phone from a store track, not a local build.** App Links verify against the
+   **Play App Signing** key, so a locally-signed APK proves nothing. Play internal testing +
+   TestFlight are fast (no full review) and are the only honest check:
+   `adb shell pm get-app-links com.loloshop96.app`.
+6. Only then submit for review. Apple ~24h–2 days, Google hours–days, a rejection costs days.
+
+---
+
+### 🧵 TRACK B (calligraphy) — MERGED AND DEPLOYED 2026-08-14
+
+`fix/calligraphy-photo-loss` closed bugs 4·5·6. Migration 080 rode the same deploy: `schema.sql`
+carries the column, the backfill **and** `reroll_count`, and `scripts/deploy.sh:17` runs
+`npm run migrate` *before* the frontend build, so the column existed before the new code served.
+
+**Owner action this unlocks:** `npm run photo-recovery` on the prod box (read-only, deletes
+nothing) proposes which upload file was each deleted reference photo, by mtime. Run it **there** —
+mtimes on a copied tree are the copy date and match nothing. It cannot prove a match; the owner
+confirms each one, and lines whose own text names a photo (★) are the ones worth the time.
+
+✅ **CLOSED 2026-08-18 on `fix/calligraphy-cost` (unmerged) — the reroll geometry ratchet.**
+The column this entry asked for exists (**migration 082** — 081 was taken by counter_signup):
+`calligraphy_plates.original_plate_path` pins the FIRST generated plate as the permanent
+geometry anchor, the engine stamps it on first generation, and `reroll` matches against it
+instead of the plate it is overwriting, so ink height no longer shrinks across presses.
+Covered behaviourally in `test/calligraphyCost.test.js` (a degraded 20px plate with a 40px
+original rerolls back to 40px). The description below stays because it explains the anchor:
+the OLD behaviour anchored reroll N+1 on reroll N's output (`fit:'inside'` never recovering
+height — 700×140 → 1024×**73** → 365×**73** → **73**), which is why the anchor must be the
+original and never the current artwork. The same branch carries the other three cost fixes —
+see the 2026-08-18 (b) PROGRESS entry.
+
+✅ **CLOSED — `orderController.configureOrder` / `configureFullSet` no longer share this shape.**
+This entry described two stacked defects and both are now fixed:
+· The plate-loss half (DELETE + re-INSERT `order_items` never carrying `plate_image_url`) was
+  closed 2026-08-14 on commit `465b2ef`, deployed the same day (see the 2026-08-14 (d) PROGRESS
+  entry) — `lib/platePreservation.js` (`capturePlates`/`plateFor`) applies the same pattern
+  `lib/fullSetOrder.js` uses, and `plateSurvivesReconfigure.test.js` guards it structurally so a
+  future rebuild path can't reintroduce it silently. This HANDOFF entry was not updated when that
+  commit landed — it stayed stale for a day; if you find this warning quoted anywhere else, it is
+  equally stale.
+· The status-guard half was real and separate: `configurePackage`/`configureFullSet` already
+  filtered their "find the existing order" query with `AND status <> 'cancelled'` (matching
+  `uq_orders_student_product_nodesign`'s own partial-index definition), but `configureOrder`'s
+  equivalent query had no such filter and no `ORDER BY`/`LIMIT` — a cancelled order for the same
+  product could be the only match and get silently revived instead of a fresh order being created.
+  Fixed on `fix/plate-loss-guard` (branched 2026-08-15): added the identical `status <>
+  'cancelled'` guard to both branches of `configureOrder`'s existing-order lookup. Covered by
+  `test/orderControllerPlateAndStatusGuard.test.js`, which drives the real `configureOrder` /
+  `configureFullSet` functions against the DB (plate + customer-photo survival, plus a red/green
+  check that reverting the guard resurrects a cancelled order).
+
+---
+
+### ☁️ CLOUD BOARD — what a session with no laptop can do
+
+Everything here is repo work. Start from `main` (`11a7a43`).
+
+**Push is fully credentialed on both platforms now.** Both binaries are built. What is left below
+is what a session can still pick up without a phone or a store console.
+
+**1. What a cloud session can still do:**
+- **Drive `pushOutbox.drainOnce()` against a real row.** No longer blocked on credentials — both
+  are live. Still unproven: the claim query and the flood guard under an actual row. There are
+  zero device tokens, so a real send needs a seeded token or a stub.
+- **The remaining `next/image unoptimized` props** — grep finds **12 source files**, two of which
+  are missing from the landmine list below (`components/catalog/ProductMediaGallery.tsx`,
+  `components/staff/ZoneThumb.tsx`). Each needs a `blob:`/`data:` check first, since upload
+  previews genuinely need it.
+- **Drop `jspdf`** — a declared dependency with zero imports anywhere. Removing it takes the whole
+  dompurify chain out of the `npm audit` deploy gate.
+- **Wire gender to the DB** — `students.gender` exists, onboarding only writes localStorage.
+  Wiring, not a migration.
+- **The «لبسوا تصاميمنا» caption** — a one-string change in `CohortProof.tsx`.
+  *(Dropped 2026-08-15: «Unit vocabulary pass 2» — bug 7 closed it on 2026-08-14.)*
+
+**2. Then: make the app phone-test-ready.** The remaining gates are a real device and the store
+consoles — neither can be done from a cloud sandbox.
+
+**Explicitly NOT cloud work:** do **not** add an Android CI workflow. Owner decided 2026-08-08 to
+keep building the AAB by hand on the laptop; the keystore stays local and off GitHub.
+
+---
+
+### 🤖 THE ASSISTANT — 2026-08-12 (b), on branch `ai-assistant`
+
+**Owner reframe: «لولو» is the shop's MAIN MARKETING CONTENT, not a support widget.** Everything
+below follows from that, plus the owner's instruction to stop limiting individual users and
+protect against attackers instead.
+
+**The per-person daily quota is GONE.** It was keyed on an identity the CLIENT chose, so
+rotating it cost nothing — measured, 25 requests with 25 fresh keys were all granted. It bounded
+honest students and nobody else, and «وصلت للحد اليومي» is the worst sentence a marketing
+surface can say. Five layers replace it, outermost first:
+
+1. **Per-IP volume** (`routes/assistant.js`, 100 asks / 15 min) — unchanged.
+2. **A server-SIGNED identity** (`lib/anonSession.js`, HMAC on `JWT_SECRET`, zero new deps).
+   This also closed a real hole: `recentTurns` keys anonymous history on that id, so a
+   client-chosen one meant supplying somebody else's id loaded THEIR last two hours into your
+   prompt. Minting is limited to **300/hour/IP** — deliberately generous, see the landmine below.
+3. **A burst throttle** (10/min, 40/5min) instead of a quota — "are you a person", not "how much
+   have you had today". Fires at the 11th message; verified live.
+4. **The daily USD ceiling**, $1 → **$3**, with a **new warning at $1** that writes an admin
+   `notifications` row — which the push outbox turns into a phone push for free. Anonymous
+   traffic keeps its own slice ($1.2) so strangers cannot switch the assistant off for students.
+5. **`lib/answerGuard.js` — nothing wrong leaves, whatever the model was talked into.**
+
+**The guard is the real answer to prompt injection.** It does not screen the question (whack-a-
+mole); it asserts properties every legitimate answer has: no IQD figure absent from the price
+book we handed the model, no delivery promise, no English. Four live injection attempts held.
+**It immediately found a real defect the 44-scenario harness was scoring as PASSING** — the model
+answering «آخر موعد لتقديم الطلبات هو 2026-05-26، **وهذا موعد تسليم الطلب**», stating flatly that
+the order cutoff IS the delivery date. Every pattern in the guard *and* in the harness expected a
+future-tense promise («راح يوصل»); this is a present-tense equation. Now caught as
+`DEADLINE_AS_DELIVERY`, negation-aware so the correct denial still passes, and **the harness now
+calls the runtime guard** so the two can never disagree again.
+
+**Never dark** (`lib/supportFallback.js`): the shop's most common questions — prices, delivery,
+payment, location, how to order — are answered from the price book with **no model at all** when
+the model is unreachable or the budget is spent. Verified by pointing `AI_CHAT_MODEL` at a bogus
+model: four of five questions still answered, the fifth got a WhatsApp escalation.
+
+**UX:** the mascot's 7 expressions cut from the owner's brand sheet, registered so the head does
+not jump between them, driven by a server-chosen emotion · answers end in server-chosen action
+chips from a closed list (the model never emits a URL) · word-by-word reveal (NOT streaming —
+streaming would publish text before the guard sees it) · thread persists 2h, matching the
+server's own window · **the dead retry button is fixed** — a throttle now counts down instead of
+offering a retry that cannot work · the input no longer disables while busy, which was dismissing
+the Android keyboard mid-conversation.
+
+**Verified:** 243/243 unit tests (was 215) · 44/44 scenarios · tsc + lint + `next build` clean ·
+driven in a real browser end to end.
+
+⚠️ **Not verified: a real phone viewport.** Chrome refused to resize the maximized ultrawide
+window, so every browser check ran at 3440px. The phone-only audience means this still needs one
+pass at ~390px — the panel sheet, the chip rows and the 132px mascot are what to look at.
+
+---
+
+### 👤 OWNER ACTIONS — outside the code
+
+**✅ DONE 2026-08-09 — do not redo these:** Associated Domains **and** Push Notifications are both
+enabled on the `com.loloshop96.app` App ID · `ANDROID_SHA256_CERT_FINGERPRINTS` (the **App
+signing** key, `FC:4E:98:…`) and `IOS_TEAM_ID` (`9YY4QWVDUW`) are set in the prod
+`frontend/.env.local` and both manifests serve 200 · the codemagic push patch is applied to
+`ios-appstore` · migration 077 is applied to prod.
+
+**✅ DONE 2026-08-10 — do not redo these:** the **APNs key is created and live** (`72D98R3MFC`,
+Sandbox & Production, Team Scoped) — `.p8` at `/etc/loloshop/`, `APNS_KEY_FILE`/`APNS_KEY_ID`/
+`APNS_TEAM_ID` in the prod backend `.env`, API restarted, and **verified against Apple's
+production endpoint**, not just parsed · the **iOS 1.0.4 binary is built and uploaded** ·
+`ios-appstore` is merged into `main` and fast-forwarded to it, so the Codemagic pipeline is no
+longer stranded on a branch · the laptop's loose credentials are filed in
+`~/Desktop/_private/loloshop-credentials/`.
+
+**Still outstanding:**
+
+00. ✅ **DONE 2026-08-22 17:46 UTC — the discount round is ENDED on prod.** Batch
+   `12198690-d531-4683-b52a-9f69910f73c4`: **51 retail prices restored (+5,000 each)**, all 51
+   «السعر قبل الخصم» cleared, promo banner OFF, re-read confirms 0 products still discounted.
+   ⚠️ **FIVE cells were deliberately NOT restored and are the one thing still open** — four
+   product-level `base_price` cells sitting below their old price by amounts that were never the
+   discount (**وشاح** 30,000 vs 50,000 · **روب فصال بشت** 35,000 vs 50,000 · **وشاح عدل** 10,000
+   vs 20,000 · **وشاح منحني** 25,000 vs 30,000), plus وشاح عدل's سعر الجملة (15,000 vs 20,000).
+   `products.base_price` is what a REP-LINKED student pays when a product has no wholesaler row,
+   so restoring them would have raised real order prices by up to 20,000. **Owner question: are
+   any of those four meant to be higher?** Set them by hand on `/admin/products` — the run log is
+   now the only human-readable copy of those old prices, since the run cleared `compare_at_price`.
+   · ✅ **2026-08-25: the owner can now set these themselves.** «ابدأ الخصومات» is live on
+     `/admin` (deployed in `6d97196`), so running or fixing a round is a screen, not a developer
+     task. The four prices still need a human decision — the run log remains the only readable
+     copy of the old values — but nothing is blocked on a session any more.
+   · **Undo** (all three statements are printed in the run log): `discount_restore_log` keyed by
+   that `batch_id` holds every old value, including `old_compare_at_price` to bring the badges
+   back. The rollback was rehearsed on a seeded copy before the live run.
+   · Two ways to do this again: `/admin` → الإعلانات والعروض → «إنهاء الخصومات» (needs an admin
+   session), or the **End discounts (manual)** workflow in the Actions tab — `mode: report`
+   writes nothing and prints the whole picture. ⚠️ **Never add a `push:` trigger to that workflow.**
+
+0X. **💸 (superseded, kept for the how-to) END THE DISCOUNT ROUND — one screen, one press.**
+   `/admin` → **الإعلانات والعروض** → **«إنهاء الخصومات»**. It lists every product carrying a
+   «السعر قبل الخصم», what its price is now, what the old price was, and the gap — read that
+   first, it answers «كم كان الفرق؟» from the data. Then pick ONE of the two radios:
+   · **«رجّع الأسعار للسعر القديم»** — if the real prices were lowered when the round started.
+   · **«الأسعار صحيحة — امسح السعر القديم بس»** — if they never moved and it was a strike-through.
+   ⚠️ **The wholesaler row is unticked on purpose and should usually stay that way** — سعر الجملة
+   sits below the retail old price by the normal margin whether or not any discount ran, so
+   ticking it raises what every ممثل pays. Old prices are kept in `discount_restore_log`
+   (migration 085, `batch_id`) so any press is reversible with one UPDATE — which matters
+   because there is **no DB backup right now**. Existing orders are snapshots and never change.
+   · Turning the promo banner off alone (the toggle right above it) hides every badge instantly
+   but leaves the real prices where they are — that is the fast half, not the whole job.
+
+0. **🛡️ PUT CLOUDFLARE IN FRONT OF THE VPS — ~20 min in a browser, free tier.** Decided
+   2026-08-12. Nothing in the app is DDoS protection: `express-rate-limit` runs *after* traffic
+   has already reached the origin and consumed its bandwidth and event loop. ⚠️ Re-scope this:
+   the origin is now `169.58.114.255`, which also serves RevoArt — an unmitigated flood there
+   takes down two products, not one. The assistant
+   raised the stakes because it is now the home page's headline feature. Proxy `lolo-shop96.com`
+   and `www` through Cloudflare (orange cloud), keep the origin cert, and leave the app limits
+   exactly as they are — they bound COST, Cloudflare bounds VOLUME. ⚠️ Check
+   `/.well-known/assetlinks.json` still serves **200, `application/json`, zero redirects** on
+   both hosts afterwards, or Android deep links break silently (see the cleared landmine below).
+0Y. ✅ **BOTH STORE VERSIONS ARE ALREADY PUBLISHED — verified in both consoles 2026-08-26.**
+   Android 1.0.4 went live **2026-08-11**, iOS 1.0.4 **2026-08-13**. Items 1 and 2 below said
+   for two weeks that each was waiting on a human press; **both were already pressed**, and that
+   stale pair is what made «why does the admin get no notifications» look like a release problem
+   for a whole session. They are kept below only for the traps they document, which are real and
+   will apply to the NEXT release. **Nothing is waiting on a press, and no new binary is needed
+   for anything currently on this board.**
+
+1. **⏳ Android 1.0.4 (versionCode 5) is IN PRODUCTION REVIEW** — submitted 2026-08-09 with
+   deep links + GPS + push together, full rollout, exactly one queued change (the withdrawn
+   versionCode 4 draft did NOT linger; verified before submitting).
+   ⚠️ **«النشر المُدار» (managed publishing) is ON, so approval does NOT publish it.** Someone
+   must return to the publishing overview and press publish. It will look like "still in review"
+   when it is actually approved and waiting. Check in a day or two.
+   ⚠️ **2026-08-25: this is now the top of the queue, not a formality.** The push composer is
+   live on `/admin/app`, so every day these two versions sit unpublished is a day the shop can
+   compose a notification that reaches nobody new.
+2. **⏳ iOS 1.0.4 is IN REVIEW** — submitted 2026-08-10, ≤48h, and set to **manual release**, so
+   approval will not publish it either. Done in the same sitting: version 1.0.4 created, build
+   attached, 6.9" screenshots uploaded (the page now reads *«Using 6.9" Display»*), Arabic
+   *What's New* written by the owner, App Privacy published.
+   ⚠️ **«What's New in This Version» is REQUIRED for every update** and blocks *Add for Review*
+   with a misleading generic "unexpected error" alongside the real message. It was not required
+   for the initial 1.0 release, so it is easy to hit once and never again.
+   ⚠️ **In this ASC flow «Add for Review» submits immediately** — it is not a staging step and
+   there is no second confirm.
+   ⚠️ **2026-08-25 — THIS IS WHY «THE ADMIN GETS NO NOTIFICATIONS ON HIS IPHONE».** He is on the
+   App Store build, which is 1.0.3 or older, and **push does not exist in it**: the
+   `aps-environment` entitlement was only added in 1.0.4. His app has never been able to ask for
+   permission, so there is no token and nothing can be delivered to him. Nothing is broken
+   server-side — the APNs key is installed and was verified against Apple's production endpoint.
+   Releasing 1.0.4 (or a TestFlight install) is the entire fix; **do not go looking for a bug in
+   `lib/push.js`.**
+3. ✅ **DONE 2026-08-29 — iOS push is proven on a real iPhone.** 1.0.5 installed from the App
+   Store, token registered, and a test notification arrived. Do not re-run this. What remains
+   from the original item is the deep-link half: tap a `/join/` WhatsApp link on an iPhone and
+   confirm it opens the app rather than Safari.
+5. **⚠️ Enter the shop coordinates** at `/admin/attendance` (خط العرض · خط الطول · نطاق الموقع)
+   **before** moving `verification_mode` off `'none'`. Wrong order 403s every بصمة for every
+   worker on every platform.
+6. **Play Data Safety form + Apple privacy label:** declare location **and notifications** —
+   both are in the binary now. Declare the **device token** too: it is an identifier tied to an
+   account (`device_tokens`).
+   ⚠️ **2026-08-25: the marketing question now has an honest answer, and it did not before.**
+   Promotional push is **opt-in, off by default, with an in-app opt-out** («العروض والأخبار» on
+   `/account`, migration 089) — which is what Apple's guideline 4.5.4 asks for. Answer the forms
+   to match that, and if the default ever flips to true the forms become false the same day.
+6b. **🗓️ CHECK جدول الدوام AND RUN THE FRIDAY REPORT — new 2026-08-27.**
+   `/admin/attendance` now opens on **جدول الدوام الأسبوعي**. It ships seeded السبت–الخميس
+   **9:00 ص – 10:00 م** and الجمعة **3:00 م – 12:00 ص** — confirm those are the real hours,
+   because every تأخير from now on is measured against them. Add any عيد to **أيام الإجازات**
+   *before* it arrives; a date there means no تأخير and no خصم, for everyone.
+   Then run **`npm run friday-deduction-report`** on prod. Read-only, changes nothing: it lists
+   every Friday بصمة recorded late against the OLD wrong opening, separated from the genuinely
+   late ones, with the salary-transaction id per row. Dev DB was 5 suspect / 3 genuine /
+   **0 charged**. Prod will differ — read it before deciding anything.
+
+6c. **📏 SET THE مسطرة RATE** at `/admin/workshop → أسعار القطع` — seeded at **0** on purpose —
+   **and create «إضافة إطار»** at `/admin/products` (الوشاح → toggle → «الطلاب العاديين فقط» →
+   سعر التجزئة 5,000). Both are data, not code; nothing is blocked on a session.
+
+6d. ✅ **THE K40 IS LIVE — serial `GED7251600256` registered, 7 PINs mapped, punches landing
+   (2026-08-30).** The device dials the **bare IP `169.58.114.255` port 80** (its keypad
+   cannot type letters, so the Caddyfile carries an IP host block for `/iclock/*` — see the
+   proxy landmine). Nothing was lost after all: the K40 held its buffer and replayed back to
+   08-29 22:52 the moment it could reach us.
+   **Three small things still open, all data, none blocking:**
+   · ✅ **The «تجاهل» button EXISTS** (`f4fae7e`, marker `unmapped_dismissed`). PIN 12 — the
+     owner's own test finger, 20 punches — was dismissed 2026-09-06. Still unclaimed:
+     **1 (5) · 7 (5) · 8 (2)**. ⚠️ Never map one of these to a real worker without dismissing
+     the test punches first: `linkPin` REPLAYS every stored punch onto their attendance, so
+     an installer's old taps become that person's day.
+   · **The Arabic names have never been pushed to the device**: all 7 PINs sit at
+     `push_state = 'pending'` with **zero** rows in `device_commands`, because
+     `queueOnActiveDevices` had no active device when they were saved. **Re-save one PIN now
+     that the device is online** and they queue.
+   · **مضر محمد's shift is set to 22:16 → 10:15**, which is why a 10:19 دخول scores 708
+     minutes late. The arithmetic is right; `22:16` looks mistyped.
+
+6e. **🚧 THE APP-ONLY GATE IS **ON** IN PRODUCTION SINCE 2026-09-13, AND «الإحصائيات» IS LIVE
+   AT `/admin/analytics`.** A browser with no app now lands on `/get-app`. Verified live in a
+   fresh browser: `/` → `/get-app`; **open**: `/join` (+ `/join/<code>`), `/admin`, `/staff`,
+   `/design-support`, `/workshop`, `/tv/`, `/s/ /w/ /d/`, `/get-app`, `/privacy`, `/terms`,
+   `/delete-account`. **Walled**: the whole storefront, `/login`, `/register`, **and
+   `/wholesaler`** — a ممثل on a browser must install the app.
+   · **Both env vars are in the prod `frontend/.env.local`** (backup at `.env.local.bak`):
+     `NEXT_PUBLIC_APP_ONLY=1` **and** `NEXT_PUBLIC_APPSTORE_URL=https://apps.apple.com/app/id6793976053`.
+     ⚠️ **The second one is not optional.** `app/get-app/page.tsx` HIDES the App Store button
+     when it is empty (a button that goes nowhere is worse than none), so turning the gate on
+     without it walls every iPhone student on a page offering only Android — and iOS is the
+     BIGGER half: 381 iPhone vs 336 Android people in the 30 days before the flip.
+   · **Rollback is one line + a rebuild:** drop `NEXT_PUBLIC_APP_ONLY` from that file and run
+     `bash /var/www/loloshop/scripts/deploy.sh`. `NEXT_PUBLIC_*` is inlined at BUILD time, so
+     `pm2 restart --update-env` does nothing — this is never a runtime toggle.
+   · ⚠️ **TESTING IT IN A TAB THAT ALREADY HAD THE SITE OPEN PROVES NOTHING.** The gate is an
+     inline `<head>` script, so it runs on a FULL page load only; a client-side navigation from
+     a document loaded before the deploy never re-runs it. That produced a confident, wrong
+     «the gate does not work» reading during the flip. Grep for the script in `curl` output is
+     also not a test — it ships in every page's HTML and decides at runtime from `pathname`.
+     The only honest check is a fresh tab.
+   · **What `/admin/analytics` is for now:** the app-vs-browser split
+     (`site_visits.platform`, migration 110) is the gate's scoreboard. ⚠️ It has **~1 day of
+     baseline** — the measurement shipped hours before the flip, so before/after is rough.
+     NULL in that column means «before 110» and is never `web`; 34k historical rows must stay
+     in «غير معروف» or the browser collapse is an artefact.
+   · ⚠️ The download figure there is a **floor** (install + sign-in + notification permission);
+     the real count is only in the Play and App Store consoles.
+
+7. **Clean the 12 wholesaler `university_name` rows** — one university is spelled three ways
+   («بلاد الرافدين» · «بلاد الرفدين» · «كلية بلاد الرافدين»), same for ديالى. The picker was built
+   to survive this, but the list reads badly.
+8. **Verify on a real phone before flipping either flag** — `adb shell pm get-app-links com.loloshop96.app`.
+
+**Standing:**
+
+- **🔓 THE OTP BYPASS IS ON INDEFINITELY — `OTP_DEGRADED_UNTIL=always` (set 2026-08-17).**
+  Owner asked for a bypass with no clock. Retail + wholesaler now log in on **password alone**;
+  bcrypt still runs, no trusted-device token is issued, `phone_verified` stays false, and
+  **password reset is unaffected** (it never used this flag). Nothing expires it — turning it
+  back on is editing that one line in the prod backend `.env` + `pm2 restart loloshop-api
+  --update-env`. **Two things to fix so it can be turned off:**
+  1. **Reconnect the Zentramsg device** — the live error is `201 Device is not connected. Please
+     scan QR code first`, i.e. the WhatsApp Web session dropped, *not* a Meta ban. It needs a QR
+     rescan in the Zentramsg dashboard. It flaps: delivery was 43% (9/21) on 2026-08-17 vs 90%+
+     earlier in the month.
+  2. **Configure the official WhatsApp Cloud API** — `lib/whatsappCloud.js` is deployed and
+     **dormant on prod**, because `WHATSAPP_TOKEN` / `WHATSAPP_PHONE_NUMBER_ID` /
+     `WHATSAPP_OTP_TEMPLATE` are all unset there. Setting them makes Meta's first-party sender
+     primary and drops the flapping device to a fallback — it is the actual end of this whole
+     class of incident. Needs Meta business verification + an approved auth template.
+  · Cheap interim: only `ZENTRAMSG_DEVICE_UUID` is set, so the 4-device failover fleet has
+  nothing to fail over to. Adding `ZENTRAMSG_DEVICE_UUID_2` would give it a spare.
+- **⚠️ The App Review demo-login bypass now DIES 2026-09-20** (extended 2026-08-26 for the 1.0.5
+  submission; `.env` backed up to `/root/.env.bak-2026-08-26`). `DEMO_LOGIN_EXPIRES_AT` in the
+  prod `.env`; past that date `07700000000` hits the WhatsApp OTP wall and the submission fails.
+  Push the date forward + `pm2 restart loloshop-api --update-env`. Setting only
+  `DEMO_LOGIN_PHONES` looks configured and is **silently inert**.
+  ⚠️ **THE DEADLINE IS CAPPED AT 30 DAYS OUT — a FURTHER date is not safer, it is INERT.**
+  `lib/otp.js:45-49` voids the allow-list when `remaining > 30 days`, so `2027-01-01` would
+  disable the very bypass it looks like it extends. Set something inside a month and verify with
+  `node -e "require('dotenv').config(); console.log(require('./lib/otp').isDemoLoginPhone('07700000000'))"`.
+  ⚠️ **It had ALREADY expired on 2026-08-21 and nobody noticed, because `OTP_DEGRADED_UNTIL=always`
+  was masking it** — the reviewer was getting in through the shop-wide OTP bypass instead. The
+  tell is `degraded_auth: true` in the login response: when the demo allow-list is doing the
+  work, that field is absent. **So fixing WhatsApp and turning degraded mode off would have
+  silently broken App Review**, on a path nothing tests. Verified 2026-08-26: the field is now
+  absent, i.e. the review login stands on its own again.
+- **iOS — the binary exists; what is left is the submission paperwork:** select build `1786309948`
+  in ASC → reply to Apple with a physical-device screen recording of the deletion flow → tap the
+  camera once on TestFlight. **After a reviewer walks deletion the demo account is really gone —
+  run `npm run demo-account` on prod before the next submission.**
+- **⚠️ RAISE `MARKETING="1.0.4"` in `codemagic.yaml` before every future iOS submission.** Apple
+  closes a version train permanently once it approves it, and a build number bump does **not**
+  reopen one. Re-uploading the same marketing version fails at publish with `90186` + `90062`
+  *after* a full successful build and sign — the most expensive place to discover it. The line is
+  in the «Set the marketing version…» step and carries this warning inline.
+- **Codemagic has no `triggering:` block** — pushing any branch starts nothing, by design. Every
+  iOS build is started by hand from the Codemagic UI.
+- **Finish the تجزئة piece rates** at `/admin/workshop → أسعار القطع`. Migration 072 seeded them
+  equal to the ممثلين rates. Measured on prod 2026-08-14: **2 of 10 have been entered**
+  (`robe_sew/robe` 2000 vs 1000, `shawl_close/sash` 1000 vs 800) — the other **8 still pay the
+  wholesale wage**. (`cut/cap` and `cut/shawl` are 0 on both sides; confirm that is deliberate
+  rather than unset.)
+- **The app-only gate is deployed with the flag OFF.** Turning it on is an env edit **plus a
+  rebuild** (~2–3 min), not a runtime toggle — `NEXT_PUBLIC_*` is inlined at build time. Runbook +
+  the 4 real-phone checks are in the 2026-07-31 (b) archive entry.
+- **⚠️ Rotate `STAFF_PORTAL_KEY` if the laptop `.env` value matches prod.** Portal keys travel as
+  URL query params, so testing put one in a browser network log.
+- **Delete the stray `/home/mint/package-lock.json`** (outside this repo, machine owner's to
+  remove) — see the turbopack landmine below.
+- **Copy a DB dump off-site.** Backups live on the laptop + droplet only, which is not DR.
+
+---
+
+
+### 🤔 OPEN DECISIONS + NEXT MOVES
+
+- **🔀 2026-10-04 — EVERYTHING AI IS ON SMARTAPI NOW (OpenRouter balance ran out).** Deployed with
+  this push: الخط (SmartAPI-only, migration 112) · «لولو» for students + admin (`aiChat.complete` →
+  `claude-sonnet-5`, 44/44 scenarios) · **«ChatGPT»** at `/staff/studio`, `/design-support/studio`,
+  `/admin/studio` (migration **114**; chat GPT/Claude, read images, generate images; daily caps
+  `STUDIO_USER_DAILY_USD`=2 / `STUDIO_DAILY_USD`=10). `SMARTAPI_KEY` was ADDED to the prod backend
+  `.env` the same day (it was missing — without it `aiChat` silently stays on OpenRouter).
+  Rollback without a deploy: `AI_CHAT_PROVIDER=openrouter` + `pm2 restart loloshop-api --update-env`.
+  Pre-deploy dump: `/root/loloshop-pre-chatgpt-2026-10-04-2134.dump` (+ laptop `_private/loloshop-db/`).
+  ⚠️ Owner asked the per-person usage panel REMOVED from the UI; `GET /api/studio/usage` still exists.
+
+- **💰 «تصفية الشهر» — feature deferred by the owner 2026-10-01.** `staff_salary_transactions` is
+  cumulative since June (`buildSalarySummary` is not month-scoped), so «سجل الراتب» and «الرصيد
+  الحالي» on `/staff/me` keep every old row under the new monthly statement. Sept was settled BY
+  HAND: all 18 pre-October rows soft-deleted with `delete_reason_ar='تصفية أيلول 2026 — الشهر
+  انحسب بكشف الراتب'` (backup `/root/sst-pre-settle.dump`), which also hid a phantom **2,984,000**
+  break deduction on مضر محمد (09-27). **Repeat that by hand after every payroll publish** until the
+  feature exists: a settlement marker per user, summary shows only rows after it, archived rows
+  visible to admin. ⚠️ «الرصيد الحالي» still shows `base_salary`, not 0 — decide that in the spec.
+
+- **✦ «ولّد الكل بذكاء» IS BUILT AND UNCOMMITTED (2026-09-26 (ب)(ج) in PROGRESS).** Understanding
+  layer + photo reader + ornament dial wired into generation. ⚠️ **Migration 112 must ride the
+  same deploy** — `insertPlates` now writes `ornament`/`ref_image_url`, so on a DB without them
+  EVERY job creation 500s, not just the smart one. It is in `db/schema.sql`, so `deploy.sh`'s
+  `npm run migrate` covers it. ⚠️ A plate with `ref_image_url` is ALWAYS a solo ~$0.068 image —
+  never let it join a sheet: the reference is one student's. Not yet opened in a browser.
+
+- **✍️ CALLIGRAPHY IS SMARTAPI-ONLY NOW (2026-09-29, uncommitted).** Owner: «smartapi وبس».
+  `CALLIG_FALLBACK` defaults OFF — OpenRouter is never paid unless `.env` says
+  `CALLIG_FALLBACK=openrouter`. Plates are drawn in two passes (letters, then ornaments only):
+  11/14 on hard real names vs 5/14 before. ⚠️ **Never add words asking the model to reshape,
+  stack or interlace letters to pass 1, or ornaments at the line's ends to pass 2** — both were
+  measured breaking spelling; reasons in `lib/calligraphyPrompt.js`. The assistant and
+  `calligraphySuggest` still use OpenRouter — next. Detail: 2026-09-29 PROGRESS entry.
+- **💰 «التكاليف والربح الحقيقي» (`/admin/costs`) — 2026-09-26, migration 113.** The seeded prices
+  are ESTIMATES (`confirmed=false`) waiting for the owner/admin to correct. ⚠️ The seed is guarded
+  by the `site_settings` marker `cost_model_seeded`, NOT by ON CONFLICT — delete that marker and the
+  next deploy re-seeds everything the admin deleted. ⚠️ Recipes are MATERIALS ONLY; labour comes
+  from the workshop log and payroll. Income comes from counts.js, and `test/costModel.test.js` pins
+  that it equals `settledMoney`. Detail: the 2026-09-26 PROGRESS entry.
+
+- **❓ OWNER CALL — A HELD SHEET COSTS RESOLUTION PER NAME, AND NOBODY HAS PRICED THAT SIDE
+  (new 2026-09-15).** `bede219` holds an under-full sheet until it fills, which is worth ~35% of
+  the calligraphy bill and is not in question. What it also did is move names that used to buy
+  their own image onto a shared one: a solo plate buys **1K 1:1 → up to 1024px** of name, while a
+  ten-name **2K 9:16** sheet gives each band **~200px**. At 200px the model physically cannot draw
+  the thick/thin modulation the prompt asks for, so this pulls the same direction as the prompt
+  regression fixed the same day — it just costs money to undo, which is why the session did not
+  touch it. Three knobs, in rising cost: «ولّدها هسة» (`force`) already gives one name its own
+  sheet on demand · `CALLIG_HOLD_MINUTES=0` switches holding off shop-wide with no release ·
+  `BATCH` 10 → 5 gives ~410px a name at ~$0.02 instead of ~$0.01. **Look at a real prod plate
+  before spending anything** — the prompt fix alone may be the whole of it.
+- **👁️ VERIFY THE FIRST PROD SHEET AFTER THE PROMPT FIX BY EYE.** This session had no
+  `OPENROUTER_API_KEY` and no `node_modules`, so the 2026-09-15 (b) prompt fix is verified as
+  prompt TEXT, never as a returned image. The one thing to check: the flourish came back
+  **without** the harakat coming back with it. If names return vocalised, the artistry block is
+  over-weighted — trim it, never the ban.
+
+- ~~The prep-queue data gap~~ — **CLOSED 2026-08-05 (e).** The spec (`لون/قماش/فصال الروب` · `الشكل`
+  · `لون القبعة`), the free-text lines («كسرة الكتف» · «نوع القبعة») and `measurements` now render on
+  the التجهيز card. Verified by driving the real `getQueue` with a real preparer: **416 of 435 prep
+  rows (95.6%) carry a spec**, 281 carry measurements, **19 cards remain empty and all 19 are
+  correct** — they are American shawls whose only order line is «السعر الأساسي», because the product
+  name (*شال امريكي 10*) already IS the spec. The detector was not touched, as the board insisted.
+- ~~**`/admin/orders` still shows the bug Track A fixed on `/admin`**~~ — **FIXED 2026-08-14 (c)
+  on `fix/admin-orders-profit`, NOT MERGED.** Measured on prod first: the rep tab was showing
+  ربح الممثلين 6,235,000 as «الربح» and never showing دخل المحل 35,160,000 at all.
+- ~~**Payout cards are shipped but their numbers are still wrong**~~ — **ALL FOUR FIXED
+  2026-08-14 (c) on `fix/payout-money`, NOT MERGED.** ⚠️ Two of the four claims were **dev-DB
+  artifacts**: مضر محمد's −775,000 needs deduction rows prod does not have, and ابو عبدو is
+  `active = FALSE` on the prod workshop roster so he was never actually listed twice there. The
+  code defects were real; the urgency was not. The one that mattered is the accrual — it re-offers
+  the full salary on every press and had not fired only because `manual_payouts` has 0 rows.
+
+- ✅ **`fix/calligraphy-cost` MERGED & DEPLOYED 2026-08-18, verified on prod** (migration 082
+  applied, 1,892 plates backfilled, API + site 200). The four calligraphy cost fixes (audit:
+  **92.5% of the whole OpenRouter bill was the calligraphy generator**, $40.53 in August's
+  first 17 days): rerolls at 1K 1:1 · the geometry ratchet closed (migration **082**,
+  `original_plate_path`) · sheets top up with pending plates from other jobs before buying a
+  near-empty image · a daily USD ceiling + admin push warning (`lib/calligraphySpend.js`,
+  `calligraphy_spend_log`, `CALLIG_DAILY_USD_MAX`/`_WARN`, defaults $10/$5 in code). Expected:
+  **~$53 → ~$25-30/month at August volume, same quality** — re-check the OpenRouter activity
+  page after a week to confirm. Full detail in the 2026-08-18 (b) PROGRESS entry.
+- ✅ **`feat/admin-ai-console` MERGED & DEPLOYED 2026-08-21, verified on prod.** «لولو الإدارة»
+  at `/admin/assistant`: metrics 8 → 22, an action registry the AI executes only after an
+  explicit تأكيد, a model-free suggestion feed, staff app-open tracking (**migration 084,
+  applied**) and a nightly staff-report push (**registered: `0 21 * * * Asia/Baghdad`, first
+  fire 2026-08-22 21:00**). 467/467 backend tests, CI green, backup taken first
+  (`/root/loloshop-prod-2026-08-21-2158.dump`). Storefront «لولو» re-checked live and unaffected.
+  ⚠️ **Today's (2026-08-21) report row «بصم بس ما فتح التطبيق» is an ARTIFACT** — the beacon
+  shipped mid-afternoon, so staff stamped before the recording code existed. The column is
+  meaningful from 2026-08-22 on. Do not act on it.
+  ⚠️ **Phone width is still unseen** — Chrome refused to resize the maximized ultrawide window
+  across two attempts, the same obstacle the assistant hit on 2026-08-12. Look at the suggestion
+  cards, the confirm card and the report table at ~390px.
+  ⚠️ New env, optional, defaulted in code: `AI_CHAT_ADMIN_DAILY_USD_MAX` (2.0). Not set on prod;
+  the default applies.
+  Full detail in the 2026-08-21 (d) PROGRESS entry.
+
+- ✅ **`fix/shelf-and-queue-price` MERGED & PUSHED 2026-08-24** (rebased onto `main` over the
+  discount-round commits), together with the staff-home instant search written the same day.
+  **Migration 085 rides this deploy** — `scripts/deploy.sh` runs `npm run migrate` first, so its
+  UPDATEs (repeated in `db/schema.sql`, the 077/080 pattern) move the وشاح section to communal
+  20-per-خانة and NULL the owner on its **two** open bins, B01 and B02, one sash each — the whole
+  live state of that shelf. Read the «ONE STUDENT PER خانة» landmine above before touching it.
+  Prod DB dumped first: `/root/loloshop-prod-2026-08-24.dump` on the box **and** copied to
+  `~/Desktop/_private/loloshop-db/` (5.0 MB, 69 tables, orders/users/shelf present).
+  ⚠️ **Phone width is STILL unseen — fourth session in a row.** `resize_window` is a no-op on
+  this window and `X-Frame-Options: DENY` refuses an iframe rig. Someone with a phone should look
+  at the المجهز sheet's nav row, the shelf map's «١/٢٠ وشاح» labels, and the new `/staff` search
+  box (`w-full` under `sm`, 44px tall — built for it, not measured on one).
+
+- ✅ **`feat/discount-round-and-app-console` MERGED & DEPLOYED 2026-08-25, verified on prod**
+  (`6d97196`; migrations **086·087·088·089** applied, site + API 200). Four things the admin
+  could not do without a developer. Full detail in the 2026-08-25 PROGRESS entry; what stays
+  here is only what a future session can break:
+  · ⚠️ **A discount round does NOT touch `products.base_price` when a retail row exists**, and
+    that is load-bearing rather than tidiness. Ending a round restores every selected cell to
+    the single `compare_at_price` column, so discounting both leaves the base permanently
+    lowered after a start→end cycle — the exact shape of the four cells the August round
+    stranded, and `products.base_price` is what a REP-LINKED student pays. Pinned by
+    `test/discountRoundRoundTrip.test.js`; the tick is still offered, just never the default.
+  · ⚠️ **Starting a round REFUSES a product that already carries a «السعر قبل الخصم»** instead
+    of skipping it. A second round would write the *discounted* price in as «the old price» and
+    the real one would be gone from the database — the one loss `discount_restore_log` cannot
+    undo, because the damage is in what was WRITTEN to it.
+  · ⚠️ **`users.notification_prefs.marketing` DEFAULTS FALSE and must stay that way (089).** It
+    is what keeps promotional push inside **Apple's guideline 4.5.4** (in-app opt-in AND in-app
+    opt-out). Consent cannot be inherited from a column default: flipping it true enrols all
+    1,100+ existing accounts at once and looks fine until a reviewer checks. The gate lives in
+    ONE place — `notificationPrefs.marketingFilterSql()`, applied by `pushBroadcast.audienceSql()`
+    — so **never add a second path that sends promotional copy**. Measured on the dev DB: the
+    retail audience is 1,147 transactional and 1 marketing with one opt-in.
+  · ⚠️ **An admin-composed push cannot be recalled**, and `lib/pushBroadcast.js`'s link
+    allowlist is a CLOSED list matched exactly — never a prefix, since `/orders` and
+    `/orders-evil` share one. It is what stands between one compromised admin session and a
+    phishing message wearing the shop's name in front of 1,100+ accounts. Do not relax it to
+    "any relative path". «الكل» also demands the recipient count typed back.
+  · ⚠️ **`staff_app_opens` (084) was NOT widened.** `app_opens` (087) is a second table and the
+    beacon writes both for staff, in one request. Do not "deduplicate" them — 084 feeds the
+    nightly staff report and sits beside payroll rules.
+  · ⚠️ **App-usage figures start on 2026-08-25 and iOS reads 0.** Nothing recorded a student
+    opening the app before the deploy, and no iPhone has ever registered a token. The owner
+    asked the on-page iOS explanation removed, so that fact now lives only in
+    `AppStatsPanel.tsx`'s header — do not read a zero iOS column as a broken push pipeline
+    without checking `device_tokens` first.
+  · Two files are both numbered **085** (`_discount_restore_log`, `_sash_shelf_shared_bins`).
+    Harmless — both are in `schema.sql` — but `migrate:file 085` is ambiguous. Left alone on
+    purpose: both are applied to prod, and renaming an applied migration matches no history.
+
+- **⚠️ `fix/admin-presence-panel` IS READY AND UNMERGED — 2026-08-15.** Closes the last two
+  open bugs (**1**, and **8 parts 2·3·4**), so the eleven-bug board is finished in code.
+  Off `main`, no migration, no new dependency, 275/275 backend tests, `next build` clean.
+  ⚠️ **Every push to `main` auto-deploys, and this has NOT been opened in a browser** —
+  Chrome was not running on the laptop when it was written. Three UI surfaces need one pass
+  before merging: the «يعمل الآن» panel on `/admin`, «السابق»/«التالي» at the ENDS of a queue
+  list, and المجهز's set panel at phone width. Everything else is verified live against the
+  dev DB — see the 2026-08-15 PROGRESS entry for the evidence and the measurements.
+  · New endpoint `GET /production/presence` (same `requireStaffType()` guard as `/monitor`).
+  · New row fields `search_text` (+8.8% payload) and `set_pieces` (+8.9%, station mode only).
+- ✅ **ALL FOUR MONEY BRANCHES ARE MERGED AND DEPLOYED — 2026-08-14 (d), prod at `fde0cce`.**
+  Three deploys, DB backed up first. Bug 7 is closed on both halves. Bug 8 shipped **part 1
+  only** (garment-level chips for المجهز); parts 2-4 were never written — see the PROGRESS
+  entry for how to resume the stopped workflow. `fix/ai-assistant-money` stays UNMERGED on
+  purpose: it is correct, but merging it ships the whole assistant.
+  The superseded note below is kept for its reasoning:
+- **⚠️ FOUR MONEY BRANCHES ARE READY AND UNMERGED — 2026-08-14 (c).** Every push to `main`
+  auto-deploys, so merge **one at a time** and open the screen before the next:
+  `fix/payout-money` (payout accrual · duplicate recipient · negative suggestion · audit trail) ·
+  `fix/admin-orders-profit` (bug 11's second home) · `fix/schema-money-drift` (`db/schema.sql`
+  told a fresh database that `cost` is `NOT NULL DEFAULT 0`, which silently changes what money
+  means) · `fix/ai-assistant-money` (merges `main` into `ai-assistant` and puts «لولو» on
+  `settledMoney`). Full reasoning in the PROGRESS entry.
+  ⚠️ The `ai-assistant` merge is **still not deployable** for the reasons the owner gave on
+  2026-08-13; the branch is now *correct*, not *cleared*.
+- ✅ **ANSWERED 2026-08-27 — «should lateness deductions reach the salary?» They do NOT, and
+  never did.** `staff_attendance_records.deduction_transaction_id` is only ever *cleared*
+  (`attendanceController.js`), never set; the sole writer of an attendance salary transaction is
+  `lib/attendanceBreak.js`, for breaks. So «مبلغ التأخير» is a displayed figure a human then pays
+  from, which is why migration 093 mattered even though no money had moved.
+  ⚠️ **And `source_type <> 'attendance'` in `buildSalarySummary` MATCHES NOTHING** — measured, no
+  row has ever carried that value. Break deductions use **`'attendance_break'`**
+  (`lib/attendanceBreak.js:28`), so they ARE in the balance — the older claim above was right
+  about breaks and wrong about the filter. **Do not "clean up" that predicate:**
+  `payoutController`'s «المبلغ المقترح» carries the identical one and the two must keep agreeing.
+  What is left is a policy question for the owner: should lateness start charging? If it ever
+  does, `/staff/me`'s «معروض — ما انخصمت من راتبك» is the first sentence to change.
+- **Backfill the 54 existing 4–6 MB catalog photos?** Not a pure file job: re-encoding changes
+  `.png` → `.jpg`, so it needs a matching `products.image_url` / `product_images.url` update in the
+  same transaction. Delivery is already fixed for them by the optimizer.
+- **The «لبسوا تصاميمنا» caption overstates the number** — it counts 1,141 *registrations* while
+  only ~554 have an order. «طالب وطالبة سجّلوا معنا» is a one-string change in `CohortProof.tsx`.
+- **`/product/[id]` was deliberately not converted to SSR** — 629 lines of client state. It still
+  pays the full client waterfall.
+- **CLS 0.49 on the home page** should be resolved by the SSR batch (the skeleton→content swap that
+  caused most of it no longer happens), but that batch is not on `main`, so it is **unverified on
+  prod**. Re-measure after deploy.
+- **Deferred, unchanged:** move the JWT to an httpOnly cookie (would let `/wholesaler` SSR too;
+  touches every login path for 1,141 live accounts) · `server-only` is not a dependency, so
+  `lib/catalog-server.ts` uses a `typeof window` guard instead.
+  *(Dropped 2026-08-08 (b): "Track B deep links — both manifests 404 today". That work shipped in
+  `57f272f`; the manifests and `DeepLinkHandler` all claim the same four prefixes and the line
+  contradicted the ship queue at the top of this file. What is still true is that it needs new
+  binaries and one review each, which the ship queue already says.)*
+
+---
+
+
+### 2026-08-05 (c) — 🧹 HANDOFF.md + PLAN.md trimmed to what is still true
+
+Docs only — no code touched, no migration. `HANDOFF.md` went **665 → ~180 lines** and `PLAN.md`
+**337 → ~80**; the five newest session narratives and PLAN's eleven shipped phases moved verbatim
+into `docs/HANDOFF-archive.md` and `docs/PLAN-archive.md`. Six board claims were **stale and were
+corrected against git/grep, not just moved**: the payout cards and Android 1.0.2 assets were called
+"uncommitted" but are on `origin/main`; the app-shell "commit as one unit" warning had already been
+done (it now points at the *prep* batch, re-verified); the 2026-08-01 image work was called
+undeployed but is on `origin/main`; "~8 components still pass the dead `priority` prop" is fixed
+(grep: every remaining hit is a comment saying it's dead); "SSR the home feed" was listed as blocked
+and open but shipped 2026-08-04; and the turbopack follow-up is answered by `next.config.ts:2-17`
+(pinning `turbopack.root` breaks `next dev` — don't). Full detail in the archive.
+
+---
+
+*Full session history → `docs/HANDOFF-archive.md`. Shipped build phases → `docs/PLAN-archive.md`.*
+
+
+---
+
 ## 2026-09-26 — 🧪 SmartAPI as the calligraphy source instead of OpenRouter (tests only, nothing wired)
 
 Owner wants to stop topping up OpenRouter. SmartAPI (`smartapi.shop`, `SMARTAPI_KEY` in

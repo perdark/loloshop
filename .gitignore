@@ -93,3 +93,8 @@ __pycache__/
 # PNG per submission. Regenerate from the live site rather than carrying every past
 # submission's frames in the tree forever.
 appstore/
+
+# Local-only experiment output and recovery reports (customer data) — never commit.
+docs/experiments/
+docs/server-report-*.html
+recovery/

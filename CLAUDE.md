@@ -21,7 +21,7 @@ Frontend (`frontend/`):
 - `npm run build` / `npm start` — prod build/serve
 - `npm run lint` — ESLint (`eslint-config-next`)
 
-No test suite exists. No root-level scripts — run commands inside `backend/` or `frontend/`.
+Tests: from `backend/` run `node --test test/*.test.js` (node:test, ~900 tests; no `npm test`). No root-level scripts — run commands inside `backend/` or `frontend/`.
 
 ## IMPORTANT version facts (override training data)
 - **Next.js 16** + **React 19** (App Router) — NOT Next 14. Read `frontend/AGENTS.md`: APIs/conventions differ from training data; consult `node_modules/next/dist/docs/` before writing Next code.
@@ -55,8 +55,11 @@ Only `HANDOFF.md` is auto-loaded. Everything else is read on demand — keep it 
 - `PROGRESS.md` — what's done/next; **update after every task**.
 - `API.md` — endpoint reference.
 - `PRODUCT.md` — product/catalog model. `DESIGN.md` — design-system/brand spec (see also `.impeccable.md`).
+- `docs/LANDMINES.md` — dated invariants that bit us. Grep it before touching a table, route or flow.
 - **Archives (never auto-loaded, never deleted):** `docs/HANDOFF-archive.md` — full session
-  narratives, 2026-06-14 → 2026-08-05. `docs/PLAN-archive.md` — the shipped build phases.
+  narratives (top entry: the pre-trim HANDOFF snapshot of 2026-12-12). `docs/PROGRESS-archive.md` —
+  PROGRESS entries 2026-06 → 2026-09. `docs/PLAN-archive.md` — the shipped build phases.
+  `docs/archive/` — retired one-off reports (security audit 07-16, redesign, post-deploy fixes).
   A dated entry there is a **snapshot of its day, not current state**; check `HANDOFF.md` and git
   before acting on any line in it.
 
@@ -70,7 +73,7 @@ Brand: @lolo_shop96 on Instagram.
 - **Backend:** Node.js + Express 5
 - **Database:** PostgreSQL (Neon in dev)
 - **Canvas Editor:** Fabric.js v6 (sash flat 2D designer)
-- **Hosting:** VPS — Nginx + PM2
+- **Hosting:** VPS `169.58.114.255` (shared with RevoArt/khatuna) — RevoArt's Caddy in front + PM2
 - **Storage:** Local VPS disk (`/uploads`)
 - **Auth:** JWT + email/phone + OTP (Zentramsg WhatsApp)
 - **Payments:** CASH ONLY — no payment gateway
