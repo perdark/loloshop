@@ -4,7 +4,7 @@ const { canStaffTransition, STATUS_LABEL_AR, TRANSITIONS, orderZoneClause, LINE_
 const { signSseTicket, staffScopeAllows, staffTypesOf } = require('../middleware/auth');
 const { imageUpload, publicUrl } = require('../lib/upload');
 const { addClient, publish, onPublish } = require('../lib/eventBus');
-const { buildQueueView } = require('../lib/queueView');
+const { buildQueueView, buildSearchHits } = require('../lib/queueView');
 // رف التجهيز: a piece leaving التجهيز (revert) or being deleted must give up its خانة,
 // otherwise the shelf shows a bin occupied by something no longer physically there.
 // NB lib/shelf.js lazily requires THIS module back (for performAdvance) — that cycle is
@@ -872,6 +872,17 @@ async function getQueueView(req, res) {
     my_stages: stages.length ? viewerStages(u) : [],
     view_stages: stages,
   });
+}
+
+// ---------- GET /search — «البحث الموحد»: find a piece at ANY stage this person can see ----------
+// Same rows as /queue/view (same role scoping, same shared 5 s read of the line), searched
+// across every stage including تم التسليم. See buildSearchHits in lib/queueView.js.
+async function searchLine(req, res) {
+  const q = typeof req.query.q === 'string' ? req.query.q.slice(0, 200) : '';
+  const viewReq = { ...req, query: { station: undefined } };
+  const { rows, stages } = await loadQueueRows(viewReq, { shared: true });
+  if (!stages.length) return res.json({ data: [], total: 0 });
+  res.json(buildSearchHits(rows, q));
 }
 
 // ---------- Stage-appropriate order projection (presser NEVER receives the canvas) ----------
@@ -2608,6 +2619,7 @@ async function deleteOrder(req, res) {
 }
 
 module.exports = {
+  searchLine,
   getQueue, getQueueView, getAssemblyBoard, getOrder, advance, advanceBulk, deliver, revert, returnToCustomer, claim, release, completed, uploadFinalDesign, monitor, presence,
   issueEventsTicket, streamEvents, nextStageFor, markEmbroideryZone, markEmbroideryZoneBulk,
   tailorQueue, tailorComplete, tailorReopen, tailorCompleteBulk, tailorSummary,

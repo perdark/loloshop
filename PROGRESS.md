@@ -1,5 +1,17 @@
 # Progress
 
+## 2026-12-12 — 🔎 بحث موحّد للموظفين «وين الطلب؟» (branch `feat/staff-global-search`, غير مدموج)
+
+- **ليش:** المالك: «البحث عن طلب يطول». أرقام 30 يوم من الإنتاج: ~29 ألف فتحة صفحة طلب مقابل ~14 ألف حركة، يعني أغلب الفتحات دوران.
+  قبل: `/staff` يفلتر ~500 صف محمّل بالتبويب الحالي، و`/staff/queue` يخفي المسلَّم إلا إذا انختارت مرحلته.
+- **باك:** `GET /api/production/search?q=` (`searchLine` بـproductionController) → `buildSearchHits` بـ`lib/queueView.js`:
+  كل المراحل اللي يشوفها الموظف (حتى المسلَّم)، نفس مطابق صندوق الطابور (توحيد الحروف العربية، كل كلمة لازم تطابق)،
+  أول 20 مرتبة حسب المرحلة ويا العدد الحقيقي، **بدون سعر**. الصلاحية من `loadQueueRows` مثل الطابور.
+- **فرونت:** `components/staff/StaffSearch.tsx` لوحة وحدة بـ`app/staff/layout.tsx`، زر بالقائمة الجانبية وبهيدر الموبايل،
+  و Ctrl/⌘+K أو «/». debounce 250ms + AbortController.
+- ⚠️ رقم الهاتف ما ينبحث: صفوف الطابور ما بيها هاتف، وإضافته توسّع ما يستلمه كل موظف — قرار منفصل.
+- **التحقق:** `test/queueSearchAll.test.js` 5/5 + `queueView.test.js` 7/7. ما انفحص: tsc/lint/`next build`/`npm audit` (ماكو node_modules)، والشاشة بالمتصفح.
+
 ## 2026-12-03 — 🚀 الثيم انتشر (`a7dd139` + `ec42001`) · Next 16.4.6 · إصلاح deploy.sh
 - Next 16.4.3 كان يطيح بالبناء (`SecurityFatalError`) → 16.4.6، و`npm audit` نظيف (ws · minimatch).
 - 🔴 أول نشرة وكفت: `rm -rf .next` ما گدر يمسح `.next/cache/images` (الموقع الحي يكتب بيه) ⇒ ماكو بناء وماكو reload،

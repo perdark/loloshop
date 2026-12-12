@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { BrandMark } from "@/components/ui/BrandLogo";
+import { StaffSearchButton } from "@/components/staff/StaffSearch";
 import { logout, setSkipDashboardRedirect } from "@/lib/auth";
 import { toast } from "sonner";
 import { ORDER_STATUS_LABELS, STAFF_TYPE_LABELS } from "@/lib/constants";
@@ -346,6 +347,10 @@ export function StaffSidebar({ user, open, onClose }: StaffSidebarProps) {
             <p className="mt-0.5 text-xs font-medium text-orange-ink">{typeLabel}</p>
           </div>
         </div>
+      </div>
+
+      <div className="border-b border-line px-3 py-3">
+        <StaffSearchButton variant="bar" />
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-0.5" aria-label="قائمة الموظف">

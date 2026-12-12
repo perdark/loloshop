@@ -258,6 +258,47 @@ export async function getQueueView(p: QueueViewParams): Promise<QueueView> {
 }
 
 /**
+ * One hit of the line-wide search. Slim on purpose: enough to recognise the piece and open it,
+ * never a price (the backend strips it, see buildSearchHits in backend/lib/queueView.js).
+ */
+export interface LineSearchHit {
+  id: string;
+  status: OrderStatus;
+  student_name: string | null;
+  product_name: string | null;
+  product_type: string | null;
+  university_name: string | null;
+  department: string | null;
+  wholesaler_name: string | null;
+  batch_name: string | null;
+  source: string | null;
+  deadline: string | null;
+  working_staff_name: string | null;
+  piece_kind: string | null;
+}
+
+export interface LineSearchResult {
+  data: LineSearchHit[];
+  /** True number of matches — `data` is capped (20), so "20 of 57" tells the worker to type more. */
+  total: number;
+  limit?: number;
+}
+
+/**
+ * GET /production/search?q=
+ * Searches every stage this staff member may see, delivered included, in one call — the
+ * "where is this order?" lookup that used to mean opening the queue, picking a stage, and
+ * typing the name again. Same matcher (Arabic folding, every word must match) as the queue box.
+ */
+export async function searchLine(q: string, signal?: AbortSignal): Promise<LineSearchResult> {
+  const { data } = await api.get<LineSearchResult>("/production/search", {
+    params: { q: q.trim() },
+    signal,
+  });
+  return data;
+}
+
+/**
  * GET /production/orders/:id
  * Returns the projected detail respecting the caller's staff_type
  * (presser sees no canvas; can_see_design=false).
