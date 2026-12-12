@@ -52,16 +52,12 @@ function isTypingTarget(el: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
 }
 
-function subtitle(h: LineSearchHit): string {
-  const parts: string[] = [];
-  if (h.product_name) parts.push(h.product_name);
+/** Where the piece belongs: the rep's batch, or the student's university and department. */
+function placeLine(h: LineSearchHit): string {
   if (h.wholesaler_name) {
-    parts.push(h.batch_name ? `${h.wholesaler_name} · ${h.batch_name}` : h.wholesaler_name);
-  } else {
-    if (h.university_name) parts.push(h.university_name);
-    if (h.department) parts.push(h.department);
+    return h.batch_name ? `${h.wholesaler_name} · ${h.batch_name}` : h.wholesaler_name;
   }
-  return parts.join(" — ");
+  return [h.university_name, h.department].filter(Boolean).join(" · ");
 }
 
 export function StaffSearch() {
@@ -177,7 +173,18 @@ export function StaffSearch() {
                       <p className="truncate font-semibold text-ink">
                         {h.student_name || "بدون اسم"}
                       </p>
-                      <p className="mt-0.5 truncate text-xs text-ink-soft">{subtitle(h)}</p>
+                      {/* Product and place on their own lines, and the place may wrap to two:
+                          on a phone one joined line cut the university and department off with
+                          «…» (seen in the 2026-12-12 preview), which is the part that tells two
+                          students with the same name apart. */}
+                      {h.product_name && (
+                        <p className="mt-0.5 truncate text-xs text-ink-soft">{h.product_name}</p>
+                      )}
+                      {placeLine(h) && (
+                        <p className="mt-0.5 line-clamp-2 break-words text-xs text-ink-soft">
+                          {placeLine(h)}
+                        </p>
+                      )}
                       {h.working_staff_name && (
                         <p className="mt-0.5 truncate text-xs text-muted">
                           يشتغل عليه: {h.working_staff_name}
