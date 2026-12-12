@@ -404,7 +404,8 @@ async function generatePlate({ text, prompt, ornamentPrompt = null, styleReferen
   if (process.env.CALLIG_ORNAMENTS !== 'ai' && !styleReference && !element) {
     try {
       const { buffer } = await addOrnaments(letters.buffer, { targetDensity: scriptDensity(ornamentLevel) });
-      return { buffer, cost: letters.cost };
+      // `letters` (the plate before ornaments) lets scripts/callig-bench.js re-ornament offline.
+      return { buffer, cost: letters.cost, letters: letters.buffer };
     } catch (err) {
       console.warn(`script ornament pass failed (${err.message}) — drawing it with the model`);
     }

@@ -433,6 +433,8 @@ async function main() {
         const gen = await lineCtx.run(ctx, () => provider.generatePlate({ text: l.text, variant: l.variant || 'front', ornament: l.ornament || null, style: l.style || null }));
         rec.file = `plates/${l.id}.png`;
         fs.writeFileSync(path.join(OUT_DIR, rec.file), gen.buffer);
+        // The plate before ornaments, so the ornament pass can be re-tuned offline without redrawing.
+        if (gen.letters) fs.writeFileSync(path.join(OUT_DIR, `plates/${l.id}.letters.png`), gen.letters);
         rec.ok = true;
         rec.cost = Number(gen.cost) || 0;
         rec.provider = gen.provider;

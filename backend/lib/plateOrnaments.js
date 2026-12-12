@@ -32,6 +32,10 @@ const ANALYSIS_W = 1000;
 // read as clutter. So the size came back down and the density went up.
 const markScale = () => Number(process.env.CALLIG_MARK_SCALE ?? 0.85);
 const markBold = () => Number(process.env.CALLIG_MARK_BOLD ?? 0.008);
+// Share of marks placed ABOVE the middle of the letter block. Gemini's approved plates put 73%
+// of their marks above (299 plates, 2026-10-20); a uniform scatter lands ~50/50 and reads busy.
+// Unset → 0.5, the old uniform pick.
+const markAbove = () => Number(process.env.CALLIG_MARK_ABOVE ?? 0.5);
 const markClear = () => Number(process.env.CALLIG_MARK_CLEAR ?? 0.04);
 const alifClear = () => Number(process.env.CALLIG_ALIF_CLEAR ?? 0.06);
 // Pass 1 is the Amiri line re-inked, so it keeps Amiri's word spacing and a thin pen. OpenRouter's
@@ -123,7 +127,7 @@ function distance(blocked, W, H) {
  * Adds ornament marks to a finished pass-1 plate. Returns `{ buffer, marks }`.
  * `buffer` is a PNG on white, same trim/pad convention as lib/smartapi.js editImage.
  */
-async function addOrnaments(plateBuffer, { seed = Date.now(), targetDensity = 10 } = {}) {
+async function addOrnaments(plateBuffer, { seed = Date.now(), targetDensity = 10, scale = markScale(), above = markAbove() } = {}) {
   const lib = await loadLibrary();
   plateBuffer = await tightenAndInk(plateBuffer);
   const rand = rng(seed);
@@ -178,7 +182,9 @@ async function addOrnaments(plateBuffer, { seed = Date.now(), targetDensity = 10
     // bottom edges; a small k keeps the spread even without the grid.
     let best = null;
     for (let tries = 0, found = 0; tries < 400 && found < 3; tries++) {
-      const x = bx0 + Math.floor(rand() * blockW); const y = by0 + Math.floor(rand() * blockH);
+      const x = bx0 + Math.floor(rand() * blockW);
+      const half = Math.floor(blockH / 2);
+      const y = rand() < above ? by0 + Math.floor(rand() * half) : by0 + half + Math.floor(rand() * (blockH - half));
       const v = dist[y * W + x];
       if (v < clearance + 2) continue;
       found++;
@@ -191,7 +197,7 @@ async function addOrnaments(plateBuffer, { seed = Date.now(), targetDensity = 10
     const kind = pickKind(rand);
     const choices = lib[kind]; const m = choices[Math.floor(rand() * choices.length)];
     // Size from the reference ratio (mark height ÷ letter-block height), shrunk to the room there.
-    let mh = m.relH * blockH * markScale() * (0.8 + 0.25 * rand());
+    let mh = m.relH * blockH * scale * (0.8 + 0.25 * rand());
     const fit = (room - clearance) * 2;
     const scale0 = mh / m.h;
     const diag = Math.hypot(m.w, m.h) * scale0;
