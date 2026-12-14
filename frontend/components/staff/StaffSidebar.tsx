@@ -199,6 +199,7 @@ function getNavLinks(staffTypes: StaffType[], isAdmin: boolean): NavLink[] {
           ]),
       { href: "/staff/tailor", label: "الفصال", icon: iconScissors(), prefix: true },
       { href: "/staff/shelf", label: "رف التجهيز", icon: iconClipboard(), prefix: true },
+      { href: "/staff/prep", label: "التجهيز السريع", icon: iconClipboard(), prefix: true },
     ];
   }
   // Every production-role staffer also gets the live production console — the same
@@ -237,6 +238,10 @@ function getNavLinks(staffTypes: StaffType[], isAdmin: boolean): NavLink[] {
       icon: iconClipboard(),
       prefix: true,
     });
+  }
+  // «التجهيز السريع» — the preparer's own screen (multi-select moves, hand-off from the list).
+  if (staffTypes.includes("preparer")) {
+    links.push({ href: "/staff/prep", label: "التجهيز السريع", icon: iconClipboard(), prefix: true });
   }
   if (staffTypes.includes("tailor")) {
     // مفصل (ابو عبدو): the parallel «الفصال» console — a retail-only tailoring to-do
