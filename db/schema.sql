@@ -2598,3 +2598,8 @@ SELECT 'shelf_clear_users',
   FROM users u
  WHERE u.name = 'محمد عادل' AND u.role = 'staff' AND u.deleted_at IS NULL
 ON CONFLICT (key) DO NOTHING;
+
+-- Migration 119 — «أرشفة الممثل». Full reasoning in db/migrations/119_rep_archive.sql.
+ALTER TABLE wholesalers ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
+ALTER TABLE wholesalers ADD COLUMN IF NOT EXISTS archived_by UUID REFERENCES users(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_wholesalers_archived ON wholesalers(archived_at) WHERE archived_at IS NOT NULL;

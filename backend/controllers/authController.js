@@ -147,7 +147,9 @@ async function login(req, res) {
             u.token_version,
             (s.wholesaler_id IS NOT NULL) AS is_wholesaler_student,
             (u.created_by_user_id IS NOT NULL) AS vouched_at_counter,
-            s.status AS student_status
+            s.status AS student_status,
+            -- «أرشفة الممثل» (migration 119): an archived rep may not sign in.
+            (SELECT w.archived_at FROM wholesalers w WHERE w.user_id = u.id) AS rep_archived_at
      FROM users u
      LEFT JOIN students s ON s.user_id = u.id
      WHERE u.phone = $1`,
@@ -160,6 +162,11 @@ async function login(req, res) {
   const ok = await bcrypt.compare(password, user.password_hash);
   if (!ok) {
     return res.status(401).json({ error: 'بيانات خاطئة', code: 'ERR_INVALID_CREDENTIALS' });
+  }
+  // Checked only AFTER the password matched, so the message never tells a stranger which
+  // phone numbers belong to archived reps. Comes before every token / OTP branch below.
+  if (user.rep_archived_at) {
+    return res.status(403).json({ error: 'هذا الحساب مؤرشف، تواصل مع الإدارة', code: 'ERR_ACCOUNT_ARCHIVED' });
   }
   // Wholesaler-linked students log in with password ONLY — no WhatsApp OTP. A rep
   // onboards 100+ students who all sign in around the same time; blasting that many

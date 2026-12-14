@@ -253,6 +253,8 @@ export interface AdminWholesaler {
   earnedCommission?: number;
   /** لون التطريز — per-wholesaler thread color (optional). */
   embroideryColor?: string | null;
+  /** «أرشفة الممثل» — set when the rep is archived (hidden, can't sign in; nothing deleted). */
+  archivedAt?: string | null;
 }
 
 export interface CreateWholesalerPayload {

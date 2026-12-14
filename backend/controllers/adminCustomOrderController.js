@@ -24,6 +24,7 @@ async function customOrderConfig(req, res) {
               w.wholesaler_price, w.pricing_addons
          FROM wholesalers w
          JOIN users u ON u.id = w.user_id
+        WHERE w.archived_at IS NULL -- «أرشفة الممثل»: no new orders under an archived rep
         ORDER BY u.name ASC`
     ),
   ]);
@@ -137,7 +138,7 @@ async function createCustomOrder(req, res) {
   let wholesaler = null;
   if (wholesalerId) {
     const w = await query(
-      `SELECT id, university_name, department FROM wholesalers WHERE id = $1`,
+      `SELECT id, university_name, department FROM wholesalers WHERE id = $1 AND archived_at IS NULL`,
       [wholesalerId]
     );
     if (!w.rows.length) {
