@@ -42,6 +42,7 @@ import { Select } from "@/components/ui/Select";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { StudentSheet } from "./StudentSheet";
+import { NoteBadge } from "@/components/staff/WorkNotes";
 import { Lightbox } from "./Lightbox";
 import { matchesAr } from "@/lib/arabic";
 import { SearchField } from "@/components/ui/SearchField";
@@ -161,6 +162,8 @@ function queueToPiece(r: ProductionQueueItem, kind: StationKind): StationPiece {
     // "what do I stitch / press", not "which garment is this".
     spec: null,
     measurements: null,
+    // «الملاحظات» — the backend sends them on التطريز rows only (owner 2026-12-14).
+    notes: r.status === "embroidery" ? r.notes ?? [] : null,
     status: r.status,
     // The backend now computes can_advance for EVERY row it returns, so a piece the viewer
     // may not move (a sash whose zones are unticked, someone else's edge) simply arrives
@@ -998,6 +1001,7 @@ export function StationConsole({
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
+                  {g.pieces.some((p) => (p.notes?.length ?? 0) > 0) && <NoteBadge />}
                   {g.overdue && (
                     <span className="rounded-full bg-[var(--color-danger)]/10 px-2 py-0.5 text-[10px] font-bold text-[var(--color-danger)]">
                       متأخر
@@ -1145,6 +1149,7 @@ export function StationConsole({
                             {!zone && piece.batchName ? ` · ${piece.batchName}` : ""}
                           </p>
                         </div>
+                        {(piece.notes?.length ?? 0) > 0 && <NoteBadge />}
                         {isPieceOverdue(piece.deadline) && (
                           <span className="shrink-0 rounded-full bg-[var(--color-danger)]/10 px-2 py-0.5 text-[10px] font-bold text-[var(--color-danger)]">
                             متأخر
