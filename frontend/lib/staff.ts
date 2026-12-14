@@ -113,9 +113,10 @@ export async function getQueue(
   stage?: OrderStatus,
   source?: "retail" | "wholesaler",
   zone?: string,
-  station?: boolean
+  station?: boolean,
+  onlyStages?: OrderStatus[]
 ): Promise<ProductionQueueItem[]> {
-  return (await getQueueScoped(stage, source, zone, station)).items;
+  return (await getQueueScoped(stage, source, zone, station, onlyStages)).items;
 }
 
 /**
@@ -135,15 +136,30 @@ export interface ScopedQueue {
   items: ProductionQueueItem[];
   myStages: OrderStatus[];
   viewStages: OrderStatus[];
+  /**
+   * Only when `onlyStages` was passed: how many rows each stage that was NOT downloaded
+   * holds (e.g. `{ delivered: 14000 }`), so a screen can still show that stage's chip.
+   */
+  skippedCounts: Partial<Record<OrderStatus, number>>;
 }
 
 export async function getQueueScoped(
   stage?: OrderStatus,
   source?: "retail" | "wholesaler",
   zone?: string,
-  station?: boolean
+  station?: boolean,
+  /**
+   * Download only these stages of the line (the backend intersects them with what this person
+   * may see) and get `skippedCounts` for the rest. ⚠️ WHY (owner 2026-12-14: «التطبيق بطيء»):
+   * 90 days of تم التسليم was ~80% of every station console's download.
+   */
+  onlyStages?: OrderStatus[],
+  /** تم التسليم window in days (1–90, backend default 90). */
+  deliveredDays?: number
 ): Promise<ScopedQueue> {
   const params: Record<string, string> = {};
+  if (onlyStages) params.stages = onlyStages.join(",");
+  if (deliveredDays) params.delivered_days = String(deliveredDays);
   if (stage) params.stage = stage;
   if (source) params.source = source;
   if (zone) params.zone = zone;
@@ -188,6 +204,7 @@ async function fetchQueueScoped(params: Record<string, string>): Promise<ScopedQ
     data: ProductionQueueItem[];
     my_stages?: OrderStatus[];
     view_stages?: OrderStatus[];
+    stage_counts?: Partial<Record<OrderStatus, number>>;
   }>("/production/queue", {
     params: Object.keys(params).length ? params : undefined,
   });
@@ -197,6 +214,7 @@ async function fetchQueueScoped(params: Record<string, string>): Promise<ScopedQ
     items: data.data ?? [],
     myStages: Array.isArray(data.my_stages) ? data.my_stages : [],
     viewStages: Array.isArray(data.view_stages) ? data.view_stages : [],
+    skippedCounts: data.stage_counts ?? {},
   };
 }
 

@@ -255,7 +255,10 @@ export function PrepConsole({ showSourceFilter }: { showSourceFilter: boolean })
       setFetchError(false);
       try {
         // station=1 is what attaches `zones` (artwork) and the backend-granted advance.
-        const data = await getQueue(undefined, undefined, undefined, true);
+        // Only قيد التجهيز + جاهزة: they are this screen's only two tabs, and the rest of the
+        // line (90 days of تم التسليم above all) was most of the download (owner 2026-12-14).
+        // `set_pieces` still covers the whole set — the backend reads it per group.
+        const data = await getQueue(undefined, undefined, undefined, true, ["preparing", "ready"]);
         writeScreenCache(PREP_CACHE, data);
         setRows(data);
         setLoadedOnce(true);

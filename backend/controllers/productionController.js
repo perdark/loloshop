@@ -581,7 +581,11 @@ async function loadQueueRows(req, opts = {}) {
     }
     stages = [...set];
   }
-  if (!stages.length) return { rows: [], stages };
+  if (!stages.length) return { rows: [], stages, skipped: [] };
+  // `?stages=` (getQueue only): the caller downloads a SUBSET of what it may see — never more,
+  // the list is intersected with `stages` — and gets counts for the rest (see getQueue).
+  const loaded = Array.isArray(opts.onlyStages) ? stages.filter((st) => opts.onlyStages.includes(st)) : stages;
+  const skipped = stages.filter((st) => !loaded.includes(st));
 
   // A designer only reviews designs still awaiting a verdict — but this narrows ONLY the
   // design_complete stage, so a multi-role designer (e.g. designer+embroiderer) still sees
@@ -609,10 +613,67 @@ async function loadQueueRows(req, opts = {}) {
     rows.catch(() => viewRowsCache.delete(key));
     return { rows: await rows, stages };
   }
-  return { rows: await fetchQueueRows(req, { u, stages, designerPending, sourceFilter, srcClause, zoneClause }), stages };
+  const filters = { designerPending, sourceFilter, srcClause, zoneClause, deliveredDays: opts.deliveredDays };
+  const [rows, skippedCounts] = await Promise.all([
+    loaded.length ? fetchQueueRows(req, { u, stages: loaded, ...filters }) : Promise.resolve([]),
+    skipped.length ? countQueueStages(skipped, filters) : Promise.resolve(null),
+  ]);
+  return { rows, stages, skipped, skippedCounts };
 }
 
-async function fetchQueueRows(req, { u, stages, designerPending, sourceFilter, srcClause, zoneClause }) {
+// The ONE filter every queue read shares: the rows fetchQueueRows returns and the per-stage
+// counts countQueueStages returns for the stages a caller chose not to download. Kept in one
+// place so a count can never disagree with the list it stands in for. `$1` = the stage list.
+// Callers must join `students s` and `designs d` (fetchQueueRows and countQueueStages do).
+function queueWhereSql({ designerPending, srcClause, zoneClause, deliveredDays = DELIVERED_WINDOW_DAYS }) {
+  // Integer by construction (clampDeliveredDays), so it is safe inside the SQL text.
+  const days = clampDeliveredDays(deliveredDays);
+  return `WHERE o.status::text = ANY($1)
+       -- تم التسليم column is bounded to the last 90 days so the console can't grow unbounded
+       -- (a station console may ask for fewer with ?delivered_days=, see getQueue).
+       -- NULL delivered_at (legacy/migrated rows) is kept so a delivered order never just vanishes.
+       AND (o.status::text <> 'delivered' OR o.delivered_at IS NULL OR o.delivered_at > NOW() - INTERVAL '${days} days')
+       -- Wholesaler approval gate: only show approved (or retail, i.e. NULL) orders to staff.
+       AND (s.wholesaler_id IS NULL OR o.wholesaler_approval = 'approved')
+       -- «إرجاع للطالب»: an order returned to the student leaves the production queue until resubmitted.
+       AND o.returned_to_customer = FALSE
+       ${designerPending
+         ? "AND (o.status::text <> 'design_complete' OR ((o.design_id IS NOT NULL AND d.approval_status = 'pending') OR (o.design_id IS NULL AND o.has_embroidery = TRUE)))"
+         : ''}
+       ${srcClause}
+       ${zoneClause ? 'AND ' + zoneClause : ''}`;
+}
+
+const DELIVERED_WINDOW_DAYS = 90;
+function clampDeliveredDays(v) {
+  const n = Math.trunc(Number(v));
+  return Number.isFinite(n) && n >= 1 && n <= DELIVERED_WINDOW_DAYS ? n : DELIVERED_WINDOW_DAYS;
+}
+
+// How many rows each of `stages` WOULD have returned — for the stages a console skipped with
+// `?stages=` (see getQueue). Same filter as the list, shawl pieces included, no enrichment.
+async function countQueueStages(stages, { designerPending, sourceFilter, srcClause, zoneClause, deliveredDays }) {
+  const counts = Object.fromEntries(stages.map((st) => [st, 0]));
+  if (!stages.length) return counts;
+  const { rows } = await query(
+    `SELECT o.status::text AS status, COUNT(*)::int AS n
+       FROM orders o
+       JOIN students s ON s.id = o.student_id
+       LEFT JOIN designs d ON d.id = o.design_id
+     ${queueWhereSql({ designerPending, srcClause, zoneClause, deliveredDays })}
+      GROUP BY o.status`,
+    [stages]
+  );
+  for (const r of rows) counts[r.status] = r.n;
+  if (!zoneClause) {
+    for (const r of await shawlPiece.queueRows(stages, sourceFilter || '')) {
+      if (r.status in counts) counts[r.status] += 1;
+    }
+  }
+  return counts;
+}
+
+async function fetchQueueRows(req, { u, stages, designerPending, sourceFilter, srcClause, zoneClause, deliveredDays }) {
   const { rows } = await query(
     // ⚠️ THE THREE PER-ROW LOOKUPS BELOW ARE CTEs, NOT CORRELATED SUBQUERIES, AND THAT IS
     // A MEASUREMENT — do not "simplify" one back inline. This query has no LIMIT (the board
@@ -702,19 +763,7 @@ async function fetchQueueRows(req, { u, stages, designerPending, sourceFilter, s
      LEFT JOIN users wk ON wk.id = o.working_staff_id
      LEFT JOIN gp ON gp.checkout_group_id = o.checkout_group_id
      LEFT JOIN oi ON oi.order_id = o.id
-     WHERE o.status::text = ANY($1)
-       -- تم التسليم column is bounded to the last 90 days so the console can't grow unbounded.
-       -- NULL delivered_at (legacy/migrated rows) is kept so a delivered order never just vanishes.
-       AND (o.status::text <> 'delivered' OR o.delivered_at IS NULL OR o.delivered_at > NOW() - INTERVAL '90 days')
-       -- Wholesaler approval gate: only show approved (or retail, i.e. NULL) orders to staff.
-       AND (s.wholesaler_id IS NULL OR o.wholesaler_approval = 'approved')
-       -- «إرجاع للطالب»: an order returned to the student leaves the production queue until resubmitted.
-       AND o.returned_to_customer = FALSE
-       ${designerPending
-         ? "AND (o.status::text <> 'design_complete' OR ((o.design_id IS NOT NULL AND d.approval_status = 'pending') OR (o.design_id IS NULL AND o.has_embroidery = TRUE)))"
-         : ''}
-       ${srcClause}
-       ${zoneClause ? 'AND ' + zoneClause : ''}
+     ${queueWhereSql({ designerPending, srcClause, zoneClause, deliveredDays })}
      ORDER BY b.deadline ASC NULLS LAST, o.created_at ASC`,
     [stages]
   );
@@ -891,14 +940,35 @@ const viewRowsCache = new Map();
 const VIEW_ROWS_TTL_MS = 5000;
 onPublish(() => viewRowsCache.clear());
 
+// `?stages=a,b` — download only those stages of the line (intersected with what this person
+// may see) and get `stage_counts` for the ones left out. ⚠️ WHY (owner 2026-12-14: «التطبيق
+// بطيء»): the station consoles asked for the WHOLE line, and 90 days of تم التسليم is most of
+// it — on prod ~17.5k rows / 1.7 s per load for محمد عماد, of which ~14k were delivered
+// history the التطريز/الكوي screen only shows behind one chip. Now the console downloads the
+// live stages, shows the تم التسليم chip from its count, and fetches that list only when the
+// chip is opened. التجهيز asks for just قيد التجهيز + جاهزة, the only two tabs it has.
+// Without the parameter the response is exactly what it always was.
+function parseStagesParam(v) {
+  if (typeof v !== 'string' || !v.trim()) return null;
+  return v.split(',').map((x) => x.trim()).filter(Boolean).slice(0, 20);
+}
+
 async function getQueue(req, res) {
-  const { rows, stages } = await loadQueueRows(req, {
+  const onlyStages = parseStagesParam(req.query.stages);
+  // `?delivered_days=N` (1–90): a shorter تم التسليم window. The station console opens that
+  // chip on the last 14 days and offers the full 90 behind a button — 14k rows on prod.
+  const deliveredDays = req.query.delivered_days != null ? clampDeliveredDays(req.query.delivered_days) : undefined;
+  const { rows, stages, skippedCounts } = await loadQueueRows(req, {
     stageParam: req.query.stage,
     sourceParam: req.query.source,
+    onlyStages,
+    deliveredDays,
   });
   if (!stages.length) return res.json({ data: [] });
   const { viewerStages } = require('./staffController');
-  res.json({ data: rows, my_stages: viewerStages(req.user), view_stages: stages });
+  const body = { data: rows, my_stages: viewerStages(req.user), view_stages: stages };
+  if (onlyStages) body.stage_counts = skippedCounts || {};
+  res.json(body);
 }
 
 // ---------- GET /queue/view — /staff/queue's one page + every count around it ----------
