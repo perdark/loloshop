@@ -2598,3 +2598,10 @@ SELECT 'shelf_clear_users',
   FROM users u
  WHERE u.name = 'محمد عادل' AND u.role = 'staff' AND u.deleted_at IS NULL
 ON CONFLICT (key) DO NOTHING;
+
+-- 118 — staff_activity_log by order / by arrival stage (see
+-- db/migrations/118_staff_activity_order_index.sql). Idempotent.
+CREATE INDEX IF NOT EXISTS idx_staff_activity_order
+  ON staff_activity_log(order_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_staff_activity_to_stage
+  ON staff_activity_log(to_stage, created_at) WHERE to_stage IS NOT NULL;
