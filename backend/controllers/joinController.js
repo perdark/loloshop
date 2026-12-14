@@ -26,6 +26,7 @@ async function getRepresentatives(req, res) {
          FROM wholesalers w
          JOIN users u ON u.id = w.user_id
         WHERE w.approved_by_admin = TRUE
+          AND w.archived_at IS NULL -- «أرشفة الممثل»
           AND w.university_name IS NOT NULL AND btrim(w.university_name) <> ''
         ORDER BY w.university_name, w.department NULLS LAST, u.name`
     );
@@ -43,7 +44,7 @@ async function getReferral(req, res) {
     const { rows } = await query(
       `SELECT u.name AS wholesaler_name, w.deadline, w.university_name, w.department
        FROM wholesalers w JOIN users u ON u.id = w.user_id
-       WHERE w.referral_code = $1`,
+       WHERE w.referral_code = $1 AND w.archived_at IS NULL`,
       [code]
     );
     return rows.length ? rows[0] : undefined; // undefined → not cached
@@ -100,7 +101,8 @@ async function joinReferral(req, res) {
   }
   const cleanInstagram = String(instagram_username).trim().replace(/^@/, '');
   const { rows: wRows } = await query(
-    `SELECT id, university_name, department FROM wholesalers WHERE referral_code = $1`,
+    `SELECT id, university_name, department FROM wholesalers
+      WHERE referral_code = $1 AND archived_at IS NULL`,
     [code]
   );
   if (!wRows.length) {

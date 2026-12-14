@@ -141,6 +141,7 @@ async function listWholesalers(req, res) {
          WHERE s.wholesaler_id = w.id AND s.status = 'pending_approval') AS pending_count
      FROM wholesalers w
      JOIN users u ON u.id = w.user_id
+     WHERE w.archived_at IS NULL -- «أرشفة الممثل»: archived reps leave the index (orders stay)
      ORDER BY u.name ASC`
   );
   res.json({ data: rows });

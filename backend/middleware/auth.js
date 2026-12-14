@@ -45,6 +45,9 @@ function tokenVersionMatches(payload, user) {
  */
 function sessionValid(payload, user) {
   if (user.deleted_at) return false;
+  // An archived rep (migration 119) is locked out the same way. Archiving also bumps
+  // token_version, so this is the second, independent lock.
+  if (user.rep_archived_at) return false;
   return tokenVersionMatches(payload, user);
 }
 
@@ -57,7 +60,8 @@ async function authRequired(req, res, next) {
     if (payload.aud) throw new Error('Scoped token cannot be used as an API access token');
     const { rows } = await query(
       `SELECT id, name, phone, email, role, staff_type, staff_types, order_scope,
-              phone_verified, token_version, deleted_at
+              phone_verified, token_version, deleted_at,
+              (SELECT w.archived_at FROM wholesalers w WHERE w.user_id = users.id) AS rep_archived_at
        FROM users WHERE id = $1`,
       [payload.sub]
     );
@@ -87,7 +91,8 @@ async function authQuery(req, res, next) {
     });
     const { rows } = await query(
       `SELECT id, name, phone, email, role, staff_type, staff_types, order_scope,
-              phone_verified, token_version, deleted_at
+              phone_verified, token_version, deleted_at,
+              (SELECT w.archived_at FROM wholesalers w WHERE w.user_id = users.id) AS rep_archived_at
        FROM users WHERE id = $1`,
       [payload.sub]
     );
@@ -170,7 +175,8 @@ async function optionalAuth(req, res, next) {
     if (payload.aud) throw new Error('Scoped token cannot be used as an API access token');
     const { rows } = await query(
       `SELECT id, name, phone, email, role, staff_type, staff_types, order_scope,
-              phone_verified, token_version, deleted_at
+              phone_verified, token_version, deleted_at,
+              (SELECT w.archived_at FROM wholesalers w WHERE w.user_id = users.id) AS rep_archived_at
        FROM users WHERE id = $1`,
       [payload.sub]
     );
@@ -181,4 +187,4 @@ async function optionalAuth(req, res, next) {
   next();
 }
 
-module.exports = { signToken, signSseTicket, authRequired, authQuery, requireRole, requireStaffType, staffScopeAllows, staffTypesOf, optionalAuth };
+module.exports = { sessionValid, signToken, signSseTicket, authRequired, authQuery, requireRole, requireStaffType, staffScopeAllows, staffTypesOf, optionalAuth };

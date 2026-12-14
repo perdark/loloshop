@@ -621,6 +621,7 @@ interface ApiWholesalerRow {
   earned_commission: number;
   created_at?: string;
   embroidery_color?: string | null;
+  archived_at?: string | null;
 }
 
 /** Defaults mirror migration 032 — used when the server omits a key. */
@@ -700,6 +701,7 @@ function mapWholesaler(row: ApiWholesalerRow): AdminWholesaler {
     referralUrl: row.referral_url,
     createdAt: row.created_at,
     embroideryColor: row.embroidery_color ?? null,
+    archivedAt: row.archived_at ?? null,
   };
 }
 
@@ -972,9 +974,12 @@ export async function getAdminOrderBundles(
   return (data.data?.bundles || []).map(mapBundle);
 }
 
-export async function getAdminWholesalers(): Promise<AdminWholesaler[]> {
+export async function getAdminWholesalers(
+  opts: { archived?: boolean } = {}
+): Promise<AdminWholesaler[]> {
   const { data } = await api.get<{ data: ApiWholesalerRow[] }>(
-    "/admin/wholesalers"
+    "/admin/wholesalers",
+    opts.archived ? { params: { archived: 1 } } : undefined
   );
   return (data.data || []).map(mapWholesaler);
 }
@@ -1084,6 +1089,71 @@ export async function updateWholesalerSashConfig(
 
 export async function deleteWholesaler(id: string): Promise<void> {
   await api.delete(`/admin/wholesalers/${id}`);
+}
+
+// ── «أرشفة الممثل» — archive / restore. Nothing is deleted (backend/lib/repArchive.js). ──
+
+export interface RepPendingBundle {
+  checkoutGroupId: string;
+  studentName: string;
+  submittedAt: string;
+  pieces: number;
+}
+
+export interface RepArchivePreview {
+  id: string;
+  name: string;
+  archivedAt: string | null;
+  openOrders: number;
+  deliveredOrders: number;
+  students: number;
+  pendingStudents: number;
+  pendingBundles: RepPendingBundle[];
+}
+
+/** What to do with bundles still waiting for the rep's own approval. */
+export type RepPendingChoice = "approve_all" | "leave_for_admin";
+
+interface ApiArchivePreview {
+  id: string;
+  name: string;
+  archived_at: string | null;
+  open_orders: number;
+  delivered_orders: number;
+  students: number;
+  pending_students: number;
+  pending_bundles: { checkout_group_id: string; student_name: string; submitted_at: string; pieces: number }[];
+}
+
+function mapArchivePreview(r: ApiArchivePreview): RepArchivePreview {
+  return {
+    id: r.id,
+    name: r.name,
+    archivedAt: r.archived_at,
+    openOrders: Number(r.open_orders ?? 0),
+    deliveredOrders: Number(r.delivered_orders ?? 0),
+    students: Number(r.students ?? 0),
+    pendingStudents: Number(r.pending_students ?? 0),
+    pendingBundles: (r.pending_bundles || []).map((b) => ({
+      checkoutGroupId: b.checkout_group_id,
+      studentName: b.student_name,
+      submittedAt: b.submitted_at,
+      pieces: Number(b.pieces ?? 0),
+    })),
+  };
+}
+
+export async function getWholesalerArchivePreview(id: string): Promise<RepArchivePreview> {
+  const { data } = await api.get<{ data: ApiArchivePreview }>(`/admin/wholesalers/${id}/archive-preview`);
+  return mapArchivePreview(data.data);
+}
+
+export async function archiveWholesaler(id: string, pending?: RepPendingChoice): Promise<void> {
+  await api.post(`/admin/wholesalers/${id}/archive`, pending ? { pending } : {});
+}
+
+export async function restoreWholesaler(id: string): Promise<void> {
+  await api.post(`/admin/wholesalers/${id}/restore`, {});
 }
 
 interface ApiStaffRow {

@@ -2605,3 +2605,7 @@ CREATE INDEX IF NOT EXISTS idx_staff_activity_order
   ON staff_activity_log(order_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_staff_activity_to_stage
   ON staff_activity_log(to_stage, created_at) WHERE to_stage IS NOT NULL;
+-- Migration 119 — «أرشفة الممثل». Full reasoning in db/migrations/119_rep_archive.sql.
+ALTER TABLE wholesalers ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
+ALTER TABLE wholesalers ADD COLUMN IF NOT EXISTS archived_by UUID REFERENCES users(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_wholesalers_archived ON wholesalers(archived_at) WHERE archived_at IS NOT NULL;
