@@ -78,7 +78,10 @@ async function makeFixture(client) {
      VALUES ($1, $2, 'جامعة', 'قسم', 'approved') RETURNING id`,
     [u.rows[0].id, `طالب ${tag}`]
   );
-  const p = await q(`SELECT id FROM products WHERE type = 'cap' ORDER BY created_at LIMIT 1`);
+  const p = await q(
+    `INSERT INTO products (name_ar, type, base_price, active) VALUES ($1, 'cap', 1000, TRUE) RETURNING id`,
+    [`قبعة ${tag}`]
+  );
   const cg = await q(
     `INSERT INTO checkout_groups (customer_name, phone_primary, notes) VALUES ($1, '07700000000', $2) RETURNING id`,
     [`طالب ${tag}`, `ملاحظة الكاونتر ${tag}`]
@@ -93,7 +96,7 @@ async function makeFixture(client) {
      VALUES ($1, 'تطريز جانبي: اسم', 0, 1, 'علي'), ($1, 'ملاحظة: اكتب ملاحظتك', 0, 1, $2)`,
     [o.rows[0].id, `الاسم اصغر ${tag}`]
   );
-  return { orderId: o.rows[0].id, tag, userId: u.rows[0].id, cgId: cg.rows[0].id };
+  return { orderId: o.rows[0].id, tag, userId: u.rows[0].id, cgId: cg.rows[0].id, productId: p.rows[0].id };
 }
 
 async function dropFixture(f) {
@@ -101,6 +104,7 @@ async function dropFixture(f) {
   await db.query(`DELETE FROM orders WHERE id = $1`, [f.orderId]);
   await db.query(`DELETE FROM checkout_groups WHERE id = $1`, [f.cgId]);
   await db.query(`DELETE FROM users WHERE id = $1`, [f.userId]); // students cascade
+  await db.query(`DELETE FROM products WHERE id = $1`, [f.productId]);
 }
 
 function fakeRes() {
