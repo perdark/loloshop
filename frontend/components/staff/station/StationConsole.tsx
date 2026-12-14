@@ -9,11 +9,12 @@
 // All completion rules stay backend-owned: zone ticks auto-advance server-side,
 // الكوي rows carry a backend-granted can_advance, الفصال stays the parallel track.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { toast } from "sonner";
 import { getApiErrorMessage } from "@/lib/api";
+import { readScreenCache, writeScreenCache } from "@/lib/screenCache";
 import {
   advanceBulk,
   advanceOrder,
@@ -42,6 +43,7 @@ import { Select } from "@/components/ui/Select";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { StudentSheet } from "./StudentSheet";
+import { NoteBadge } from "@/components/staff/WorkNotes";
 import { Lightbox } from "./Lightbox";
 import { matchesAr } from "@/lib/arabic";
 import { SearchField } from "@/components/ui/SearchField";
@@ -121,6 +123,14 @@ interface StoredConsoleState {
 }
 const STORAGE_PREFIX = "loloshop-station:";
 
+// The last line this tab loaded, per station and per signed-in user — kept across mounts
+// (lib/screenCache: memory only, never persisted, gone on reload). ⚠️ WHY (owner 2026-12-14: «التطبيق بطيء»): opening
+// an order unmounts this console and coming back remounted it EMPTY, behind a spinner, until
+// the whole line (12 MB measured 2026-10-14) downloaded again. محمد عماد does that ~150 times
+// a day. Now the list he left is painted at once and refreshed silently behind it; SSE and
+// the 60 s backstop keep it live exactly as before.
+const lineCacheName = (kind: StationKind) => `station-line:${kind}`;
+
 function readStored(kind: StationKind): StoredConsoleState {
   if (typeof window === "undefined") return {};
   try {
@@ -161,6 +171,8 @@ function queueToPiece(r: ProductionQueueItem, kind: StationKind): StationPiece {
     // "what do I stitch / press", not "which garment is this".
     spec: null,
     measurements: null,
+    // «الملاحظات» — the backend sends them on التطريز rows only (owner 2026-12-14).
+    notes: r.status === "embroidery" ? r.notes ?? [] : null,
     status: r.status,
     // The backend now computes can_advance for EVERY row it returns, so a piece the viewer
     // may not move (a sash whose zones are unticked, someone else's edge) simply arrives
@@ -238,12 +250,19 @@ export function StationConsole({
 
   // Restore the last UI state for this station (see StoredConsoleState above).
   const [stored] = useState<StoredConsoleState>(() => readStored(kind));
-  const [pieces, setPieces] = useState<StationPiece[]>([]);
+  const [pieces, setPieces] = useState<StationPiece[]>(
+    () => readScreenCache<StationPiece[]>(lineCacheName(kind)) ?? [],
+  );
   const [doneRows, setDoneRows] = useState<TailorOrderRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !readScreenCache(lineCacheName(kind)));
   // TRUE after the first successful fetch — the restored selection/chip/sheet must
-  // not be validated (and wiped) against the EMPTY pre-fetch data.
-  const [loadedOnce, setLoadedOnce] = useState(false);
+  // not be validated (and wiped) against the EMPTY pre-fetch data. A cached line counts:
+  // it is real data from this tab, just a few seconds old.
+  const [loadedOnce, setLoadedOnce] = useState(() => !!readScreenCache(lineCacheName(kind)));
+  // One download of the line at a time. A burst of events used to start a second 12 MB fetch
+  // while the first was still arriving; now the extra calls fold into ONE follow-up.
+  const inFlight = useRef(false);
+  const again = useRef(false);
   const [doneLoading, setDoneLoading] = useState(false);
   const [fetchError, setFetchError] = useState(false);
   const [view, setView] = useState<View>(validView(kind, stored.view));
@@ -308,22 +327,30 @@ export function StationConsole({
 
   // ─── Data ───────────────────────────────────────────────────────────────────
   const load = useCallback(
-    async ({ silent = false }: { silent?: boolean } = {}) => {
+    async function run({ silent = false }: { silent?: boolean } = {}): Promise<void> {
+      if (inFlight.current) {
+        again.current = true;
+        return;
+      }
+      inFlight.current = true;
       if (!silent) {
         setLoading(true);
         setFetchError(false);
       }
       try {
+        let next: StationPiece[];
         if (kind === "tailor") {
           const rows = await getTailorQueue(false);
-          setPieces(rows.map(tailorToPiece));
+          next = rows.map(tailorToPiece);
         } else {
           // The whole line, not one stage (owner 2026-08-31). The backend decides what this
           // person may see (LINE_VIEW_STAGES) and what they may move (can_advance); the
           // console's job is to default to their own station and let them step out of it.
           const data = await getQueue(undefined, undefined, undefined, true);
-          setPieces(data.map((r) => queueToPiece(r, kind)));
+          next = data.map((r) => queueToPiece(r, kind));
         }
+        writeScreenCache(lineCacheName(kind), next);
+        setPieces(next);
         setLoadedOnce(true);
       } catch (err) {
         if (!silent) {
@@ -332,6 +359,11 @@ export function StationConsole({
         }
       } finally {
         if (!silent) setLoading(false);
+        inFlight.current = false;
+        if (again.current) {
+          again.current = false;
+          void run({ silent: true });
+        }
       }
     },
     [kind]
@@ -349,8 +381,9 @@ export function StationConsole({
   }, []);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    // A cached line is already on screen — refresh it without the spinner.
+    load({ silent: !!readScreenCache(lineCacheName(kind)) });
+  }, [load, kind]);
   useEffect(() => {
     if (view === "done" && kind === "tailor") loadDone();
   }, [view, kind, loadDone]);
@@ -998,6 +1031,7 @@ export function StationConsole({
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
+                  {g.pieces.some((p) => (p.notes?.length ?? 0) > 0) && <NoteBadge />}
                   {g.overdue && (
                     <span className="rounded-full bg-[var(--color-danger)]/10 px-2 py-0.5 text-[10px] font-bold text-[var(--color-danger)]">
                       متأخر
@@ -1145,6 +1179,7 @@ export function StationConsole({
                             {!zone && piece.batchName ? ` · ${piece.batchName}` : ""}
                           </p>
                         </div>
+                        {(piece.notes?.length ?? 0) > 0 && <NoteBadge />}
                         {isPieceOverdue(piece.deadline) && (
                           <span className="shrink-0 rounded-full bg-[var(--color-danger)]/10 px-2 py-0.5 text-[10px] font-bold text-[var(--color-danger)]">
                             متأخر

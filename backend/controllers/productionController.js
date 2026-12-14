@@ -5,6 +5,7 @@ const { signSseTicket, staffScopeAllows, staffTypesOf } = require('../middleware
 const { imageUpload, publicUrl } = require('../lib/upload');
 const { addClient, publish, onPublish } = require('../lib/eventBus');
 const { buildQueueView, buildSearchHits } = require('../lib/queueView');
+const { collectWorkNotes } = require('../lib/workNotes');
 // رف التجهيز: a piece leaving التجهيز (revert) or being deleted must give up its خانة,
 // otherwise the shelf shows a bin occupied by something no longer physically there.
 // NB lib/shelf.js lazily requires THIS module back (for performAdvance) — that cycle is
@@ -223,6 +224,50 @@ async function detectSpecForOrders(ids) {
   for (const [id, items] of grouped) byOrder.set(id, buildPieceSpec(items));
   return byOrder;
 }
+/**
+ * Batched «الملاحظات» for the station console (see lib/workNotes.js): order + group + design
+ * notes and the «ملاحظة» option line, for every id in TWO queries. Before this the التطريز
+ * card printed zones only, so a note the student, the ممثل or the counter wrote never reached
+ * the person stitching the piece.
+ */
+async function detectNotesForOrders(ids) {
+  const byOrder = new Map(ids.map((id) => [id, []]));
+  if (!ids.length) return byOrder;
+  const [heads, lines] = await Promise.all([
+    query(
+      `SELECT o.id, o.notes AS order_notes, cg.notes AS group_notes, d.notes AS design_notes
+         FROM orders o
+         LEFT JOIN checkout_groups cg ON cg.id = o.checkout_group_id
+         LEFT JOIN designs d ON d.id = o.design_id
+        WHERE o.id = ANY($1)`,
+      [ids]
+    ),
+    query(
+      `SELECT oi.order_id, oi.label_snapshot, oi.customer_text, og.name_ar AS group_ar
+         FROM order_items oi
+         LEFT JOIN option_groups og ON og.id = oi.group_id
+        WHERE oi.order_id = ANY($1)
+          AND oi.customer_text IS NOT NULL AND oi.customer_text <> ''
+        ORDER BY oi.order_id, oi.created_at`,
+      [ids]
+    ),
+  ]);
+  const itemsByOrder = new Map();
+  for (const r of lines.rows) {
+    if (!itemsByOrder.has(r.order_id)) itemsByOrder.set(r.order_id, []);
+    itemsByOrder.get(r.order_id).push(r);
+  }
+  for (const h of heads.rows) {
+    byOrder.set(h.id, collectWorkNotes({
+      groupNotes: h.group_notes,
+      orderNotes: h.order_notes,
+      designNotes: h.design_notes,
+      items: itemsByOrder.get(h.id) || [],
+    }));
+  }
+  return byOrder;
+}
+
 async function detectEmbroideryZones(orderId, progress) {
   const { rows } = await query(
     `SELECT label_snapshot, customer_text, customer_image_url, plate_image_url
@@ -701,7 +746,11 @@ async function fetchQueueRows(req, { u, stages, designerPending, sourceFilter, s
     // التجهيز also gets the piece SPEC — see buildPieceSpec's header for why zones alone
     // leave the preparer with an empty screen on a queue that is 64% robes.
     const SPEC_STAGES = new Set(['preparing', 'ready']);
+    // «الملاحظات» ride the التطريز rows only: التجهيز already prints the «ملاحظة» line in its
+    // spec, and its people open the full order (with the intake card) anyway.
+    const NOTE_STAGES = new Set(['embroidery']);
     const zoneIds = rows.filter((r) => ZONE_STAGES.has(r.status)).map((r) => r.id);
+    const noteIds = rows.filter((r) => NOTE_STAGES.has(r.status)).map((r) => r.id);
     const specIds = rows.filter((r) => SPEC_STAGES.has(r.status)).map((r) => r.id);
     // Bug 8 part 4 — «القطع الناقصة». The preparer bags a SET (وشاح + قبعة + روب), but the
     // queue is one row per piece, so a set whose robe is still at التطريز looks exactly like
@@ -714,7 +763,7 @@ async function fetchQueueRows(req, { u, stages, designerPending, sourceFilter, s
         rows.filter((r) => SPEC_STAGES.has(r.status) && r.checkout_group_id).map((r) => r.checkout_group_id)
       ),
     ];
-    const [zonesById, specById, setPieces] = await Promise.all([
+    const [zonesById, specById, setPieces, notesById] = await Promise.all([
       detectZonesForOrders(
         zoneIds,
         new Map(rows.map((r) => [r.id, r.embroidery_zones || {}]))
@@ -732,6 +781,7 @@ async function fetchQueueRows(req, { u, stages, designerPending, sourceFilter, s
             [setGroupIds]
           ).then((r) => r.rows)
         : Promise.resolve([]),
+      detectNotesForOrders(noteIds),
     ]);
     const setByGroup = new Map();
     for (const piece of setPieces) {
@@ -742,6 +792,9 @@ async function fetchQueueRows(req, { u, stages, designerPending, sourceFilter, s
     for (const r of rows) {
       if (ZONE_STAGES.has(r.status)) {
         r.zones = zonesById.get(r.id) || [];
+      }
+      if (NOTE_STAGES.has(r.status)) {
+        r.notes = notesById.get(r.id) || [];
       }
       if (SPEC_STAGES.has(r.status)) {
         r.spec = specById.get(r.id) || [];
@@ -931,7 +984,7 @@ async function getOrder(req, res) {
     `SELECT o.id, o.status, o.created_at, o.price, o.design_id, o.package_id, o.checkout_group_id,
             o.batch_id, o.student_id,
             o.has_embroidery, o.needs_pressing, o.measurements, o.final_design_url,
-            o.embroidery_zones,
+            o.embroidery_zones, o.notes AS order_notes,
             o.working_staff_id, o.working_since,
             o.delivered_at, o.delivery_method, o.recipient_name, o.delivery_address,
             o.delivery_phone, o.delivery_notes, du.name AS delivered_by_name,
@@ -984,6 +1037,9 @@ async function getOrder(req, res) {
     deposit: Number(order.intake_deposit) || 0,
     notes: order.intake_notes,
   } : null;
+  // The note TEXT is lifted out here, before any role strips `intake` (see lib/workNotes.js).
+  const noteSources = { groupNotes: order.intake_notes, orderNotes: order.order_notes };
+  delete order.order_notes;
   for (const k of Object.keys(order)) if (k.startsWith('intake_')) delete order[k];
 
   // SECURITY: non-managers are scoped to either retail or wholesaler orders only.
@@ -1059,6 +1115,15 @@ async function getOrder(req, res) {
     );
     design = d.rows[0] || null;
   }
+  // «الملاحظات» for EVERY role — the one thing from `intake` and `design` the embroiderer and
+  // the tailor must still read (owner 2026-12-14). Only the words: no phone, no deposit, no
+  // canvas. The «ملاحظة» option line is already in `items`, which every layout prints.
+  let designNotes = design ? design.notes : null;
+  if (!design && order.design_id) {
+    const dn = await query(`SELECT notes FROM designs WHERE id = $1`, [order.design_id]);
+    designNotes = dn.rows[0]?.notes ?? null;
+  }
+  const work_notes = collectWorkNotes({ ...noteSources, designNotes, includeItemNotes: false });
 
   // Option selections (sizes etc.) + the zone/design images. The presser SEES the design
   // images now (his station is name + product photo + sizes + design — user 2026-07-15);
@@ -1338,6 +1403,7 @@ async function getOrder(req, res) {
       package_orders: bundle, // backward-compat alias
       can_see_design: canSeeDesign,
       embroidery_zones,
+      work_notes,
       stage_history,
       workers,
       available_actions,
@@ -2633,4 +2699,6 @@ module.exports = {
   // Same reason: «رجّع خطوة» is pure over the four order columns it reads, and الكوي being
   // skipped on the way back was invisible until it was asserted. See test/revertTarget.test.js.
   resolveRevertTarget,
+  // «الملاحظات» on the station console — asserted against a real DB in test/workNotes.test.js.
+  detectNotesForOrders,
 };

@@ -26,6 +26,20 @@
 - ⚠️ رقم الهاتف ما ينبحث: صفوف الطابور ما بيها هاتف، وإضافته توسّع ما يستلمه كل موظف — قرار منفصل.
 - **التحقق:** `test/queueSearchAll.test.js` 5/5 + `queueView.test.js` 7/7. ما انفحص: tsc/lint/`next build`/`npm audit` (ماكو node_modules)، والشاشة بالمتصفح.
 
+## 2026-12-14 — ملاحظات محمد عماد + بطء التطبيق (branch `fix/embroiderer-notes-and-speed`, غير مدموج)
+
+- **الملاحظات:** المطرّز وحده (`soleRole('embroiderer')`) كان ينشال منه `intake` (فيه `checkout_groups.notes`) والتصميم
+  (`designs.notes`)، و`orders.notes` ما ينقرى أصلاً، وكارت محطة التطريز يعرض المناطق بس فسطر «ملاحظة» ما يبين.
+  الحل: `lib/workNotes.js` يجمع النصوص بس (`work_notes` بـ`getOrder`، و`notes` على صفوف التطريز بالمحطة عبر
+  `detectNotesForOrders`) — العنوان/التلفون/العربون يبقون محذوفين. `WorkNotesCard` بصفحة الطلب والـStudentSheet + شارة «ملاحظة».
+  ⚠️ نص الملاحظة الحر ممكن بيه تفاصيل عنوان، وهسه يوصل للمطرّز.
+- **البطء:** (1) ماكو ضغط: `lib/jsonGzip.js` يضغط JSON ≥1KB (بلا مكتبة، يحافظ على ETag/304، ما يمس SSE).
+  (2) `staff_activity_log` بلا فهرس على `order_id` و`to_stage` → migration 118. (3) شاشة المحطة والتحضير ترجع فاضية
+  وتنزّل الخط كله بكل رجعة من صفحة الطلب: `lib/screenCache.ts` (بالذاكرة، لكل مستخدم — `logout()` ما يسوي reload)
+  + طلب واحد بنفس الوقت (single-flight).
+- **ما انفحص بعد:** tsc / lint / build / تستات الداتابيس (`workNotes`, `jsonGzip`) — تنتظر npm ci. تستات الدالة الصافية 5/5.
+- **ينتظر المالك:** الدمج (= نشر)، ومراجعة Caddy إذا بيه `encode`، وقائمة البطء الأكبر بالتقرير.
+
 ## 2026-12-03 — 🚀 الثيم انتشر (`a7dd139` + `ec42001`) · Next 16.4.6 · إصلاح deploy.sh
 - Next 16.4.3 كان يطيح بالبناء (`SecurityFatalError`) → 16.4.6، و`npm audit` نظيف (ws · minimatch).
 - 🔴 أول نشرة وكفت: `rm -rf .next` ما گدر يمسح `.next/cache/images` (الموقع الحي يكتب بيه) ⇒ ماكو بناء وماكو reload،
