@@ -18,7 +18,7 @@ import { readScreenCache, writeScreenCache } from "@/lib/screenCache";
 import {
   advanceBulk,
   advanceOrder,
-  getQueue,
+  getQueueScoped,
   getTailorQueue,
   markEmbroideryZone,
   markEmbroideryZoneBulk,
@@ -28,6 +28,7 @@ import {
   type TailorOrderRow,
 } from "@/lib/staff";
 import type { ProductionQueueItem, StationZone } from "@/lib/staff-types";
+import type { OrderStatus } from "@/lib/types";
 // رف التجهيز: after الكوي pushes a piece to التجهيز, offer its خانة immediately (D6).
 // The advance has ALREADY succeeded when this opens — shelving is never a blocker.
 import { getShelfBoard, placePiece, type ShelfBoard, type ShelfInboxItem } from "@/lib/shelf";
@@ -130,6 +131,19 @@ const STORAGE_PREFIX = "loloshop-station:";
 // a day. Now the list he left is painted at once and refreshed silently behind it; SSE and
 // the 60 s backstop keep it live exactly as before.
 const lineCacheName = (kind: StationKind) => `station-line:${kind}`;
+const deliveredCountCacheName = (kind: StationKind) => `station-delivered-count:${kind}`;
+
+// تم التسليم is NOT part of the line download (owner 2026-12-14: «التطبيق بطيء»). 90 days of
+// delivered pieces were ~80% of every load (17.5k rows on prod, 1.7 s, re-fetched on every
+// production event) for a history chip the التطريز/الكوي worker rarely opens. The line is
+// fetched without it; the chip shows the backend's count, and the list itself is fetched only
+// while that chip is open. LIVE_STAGES = LINE_ORDER minus تم التسليم.
+const DELIVERED = "delivered";
+const LIVE_STAGES = LINE_ORDER.filter((st) => st !== DELIVERED) as OrderStatus[];
+// The chip opens on the last two weeks (~2k pieces on prod, not 14k); «عرض آخر 90 يوم» fetches
+// the full window the backend has always kept.
+const DELIVERED_FIRST_DAYS = 14;
+const DELIVERED_ALL_DAYS = 90;
 
 function readStored(kind: StationKind): StoredConsoleState {
   if (typeof window === "undefined") return {};
@@ -254,6 +268,14 @@ export function StationConsole({
     () => readScreenCache<StationPiece[]>(lineCacheName(kind)) ?? [],
   );
   const [doneRows, setDoneRows] = useState<TailorOrderRow[]>([]);
+  // تم التسليم, fetched on demand (see LIVE_STAGES). null = not fetched since the last reload.
+  const [deliveredRows, setDeliveredRows] = useState<StationPiece[] | null>(null);
+  const [deliveredCount, setDeliveredCount] = useState<number>(
+    () => readScreenCache<number>(deliveredCountCacheName(kind)) ?? 0
+  );
+  const [deliveredError, setDeliveredError] = useState(false);
+  const [deliveredDays, setDeliveredDays] = useState(DELIVERED_FIRST_DAYS);
+  const deliveredInFlight = useRef(false);
   const [loading, setLoading] = useState(() => !readScreenCache(lineCacheName(kind)));
   // TRUE after the first successful fetch — the restored selection/chip/sheet must
   // not be validated (and wiped) against the EMPTY pre-fetch data. A cached line counts:
@@ -346,8 +368,14 @@ export function StationConsole({
           // The whole line, not one stage (owner 2026-08-31). The backend decides what this
           // person may see (LINE_VIEW_STAGES) and what they may move (can_advance); the
           // console's job is to default to their own station and let them step out of it.
-          const data = await getQueue(undefined, undefined, undefined, true);
-          next = data.map((r) => queueToPiece(r, kind));
+          const data = await getQueueScoped(undefined, undefined, undefined, true, LIVE_STAGES);
+          next = data.items.map((r) => queueToPiece(r, kind));
+          const dc = data.skippedCounts.delivered ?? 0;
+          writeScreenCache(deliveredCountCacheName(kind), dc);
+          setDeliveredCount(dc);
+          // The delivered list may now be stale (a piece was just handed over): drop it, and
+          // the effect below fetches it again if its chip is the one on screen.
+          setDeliveredRows(null);
         }
         writeScreenCache(lineCacheName(kind), next);
         setPieces(next);
@@ -368,6 +396,23 @@ export function StationConsole({
     },
     [kind]
   );
+
+  const loadDelivered = useCallback(async () => {
+    if (deliveredInFlight.current) return;
+    deliveredInFlight.current = true;
+    setDeliveredError(false);
+    try {
+      const data = await getQueueScoped(
+        undefined, undefined, undefined, true, [DELIVERED as OrderStatus], deliveredDays
+      );
+      setDeliveredRows(data.items.map((r) => queueToPiece(r, kind)));
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "تعذر تحميل القطع المسلّمة"));
+      setDeliveredError(true);
+    } finally {
+      deliveredInFlight.current = false;
+    }
+  }, [kind, deliveredDays]);
 
   const loadDone = useCallback(async () => {
     setDoneLoading(true);
@@ -398,35 +443,41 @@ export function StationConsole({
     if (e.type !== "presence") liveReload();
   }, kind !== "tailor");
 
+  // The line plus تم التسليم when that list has been fetched.
+  const allPieces = useMemo(
+    () => (deliveredRows ? [...pieces, ...deliveredRows] : pieces),
+    [pieces, deliveredRows]
+  );
+
   // Selection can only reference pieces that still exist (silent reloads prune it).
   // Gated on loadedOnce so a RESTORED selection isn't wiped against the empty pre-fetch list.
   useEffect(() => {
     if (!loadedOnce) return;
     setSelected((prev) => {
-      const valid = new Set(pieces.map((p) => p.id));
+      const valid = new Set(allPieces.map((p) => p.id));
       const next = new Set([...prev].filter((id) => valid.has(id)));
       return next.size === prev.size ? prev : next;
     });
-  }, [pieces, loadedOnce]);
+  }, [allPieces, loadedOnce]);
 
   // ─── Filters ────────────────────────────────────────────────────────────────
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return pieces.filter(
+    return allPieces.filter(
       (p) =>
         (!q || matchesAr(p.studentName, q)) &&
         (!sourceFilter || p.source === sourceFilter) &&
         (!repFilter || p.wholesalerName === repFilter)
     );
-  }, [pieces, search, sourceFilter, repFilter]);
+  }, [allPieces, search, sourceFilter, repFilter]);
 
   const repOptions = useMemo(() => {
     const s = new Set<string>();
-    pieces.forEach((p) => {
+    allPieces.forEach((p) => {
       if (p.wholesalerName) s.add(p.wholesalerName);
     });
     return [...s];
-  }, [pieces]);
+  }, [allPieces]);
 
   // ─── Stage chips — the line, in order, counted from what the backend actually sent ──────
   // Only stages PRESENT in the payload get a chip, so a console never offers an empty stage
@@ -434,8 +485,11 @@ export function StationConsole({
   const stageChips = useMemo(() => {
     const m = new Map<string, number>();
     for (const p of filtered) m.set(p.status, (m.get(p.status) ?? 0) + 1);
+    // تم التسليم not fetched yet: its chip comes from the backend's count. It cannot apply the
+    // search/source/rep filters, so it is the whole count until the chip is opened.
+    if (kind !== "tailor" && !deliveredRows && deliveredCount > 0) m.set(DELIVERED, deliveredCount);
     return LINE_ORDER.filter((st) => m.has(st)).map((st) => ({ stage: st, count: m.get(st)! }));
-  }, [filtered]);
+  }, [filtered, kind, deliveredRows, deliveredCount]);
 
   // If the worker's own stage is empty this run, fall back to the first stage that has work
   // rather than showing an empty screen with chips beside it.
@@ -456,6 +510,12 @@ export function StationConsole({
     if (!loadedOnce || effectiveStage === activeStage) return;
     setActiveStage(effectiveStage);
   }, [effectiveStage, activeStage, loadedOnce]);
+
+  // The تم التسليم chip is open and its list is not here yet (first open, or a reload dropped it).
+  const deliveredPending = effectiveStage === DELIVERED && !deliveredRows;
+  useEffect(() => {
+    if (loadedOnce && deliveredPending && !deliveredError) void loadDelivered();
+  }, [loadedOnce, deliveredPending, deliveredError, loadDelivered]);
 
   // ─── Stage scope ────────────────────────────────────────────────────────────
   // EVERYTHING below this line works on ONE stage. Since 2026-08-31 the payload is the whole
@@ -948,6 +1008,24 @@ export function StationConsole({
         </nav>
       )}
 
+      {view !== "done" && effectiveStage === DELIVERED && deliveredRows && deliveredDays < DELIVERED_ALL_DAYS && (
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-ink/[0.04] px-3 py-2 text-xs text-ink-soft">
+          <span>
+            يعرض المسلّم خلال آخر {DELIVERED_FIRST_DAYS} يوم
+            {deliveredCount > 0 ? ` (من ${deliveredCount} خلال ${DELIVERED_ALL_DAYS} يوم)` : ""}
+          </span>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              setDeliveredDays(DELIVERED_ALL_DAYS);
+              setDeliveredRows(null); // the effect fetches the full window
+            }}
+          >
+            عرض آخر {DELIVERED_ALL_DAYS} يوم
+          </Button>
+        </div>
+      )}
+
       {view === "done" ? (
         <DoneList
           rows={doneRows}
@@ -972,8 +1050,23 @@ export function StationConsole({
             إعادة المحاولة
           </Button>
         </div>
-      ) : filtered.length === 0 ? (
+      ) : filtered.length === 0 && stageChips.length === 0 ? (
         <EmptyState message={meta.empty} />
+      ) : deliveredPending ? (
+        deliveredError ? (
+          <div className="rounded-2xl border border-[var(--color-danger)]/25 bg-[var(--shop-sink)] px-6 py-10 text-center">
+            <p className="text-base font-semibold text-ink">تعذر تحميل القطع المسلّمة</p>
+            <Button className="mt-4" onClick={() => { setDeliveredError(false); }}>
+              إعادة المحاولة
+            </Button>
+          </div>
+        ) : (
+          <div className="space-y-2.5" aria-hidden>
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="skeleton h-16 w-full rounded-2xl" />
+            ))}
+          </div>
+        )
       ) : inStage.length === 0 ? (
         // A stage the worker stepped into that has no work is not an error — name it and
         // leave the chips above in reach.
