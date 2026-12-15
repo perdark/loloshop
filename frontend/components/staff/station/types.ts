@@ -1,4 +1,4 @@
-import type { PieceSpecRow, RobeMeasurements, StationZone } from "@/lib/staff-types";
+import type { PieceSpecRow, RobeMeasurements, StationZone, WorkNote } from "@/lib/staff-types";
 import type { OrderStatus } from "@/lib/types";
 
 /** Which production station the console is serving.
@@ -48,6 +48,8 @@ export interface StationPiece {
   spec: PieceSpecRow[] | null;
   /** التجهيز only — robe measurements, when the order carries them. */
   measurements: RobeMeasurements | null;
+  /** التطريز only — every note written for this piece (see WorkNote). Absent elsewhere. */
+  notes?: WorkNote[] | null;
   /**
    * التجهيز only — every piece of the student's checkout bundle, this one included, with the
    * stage each is at. The preparer bags a SET; the queue is one row per piece, so without

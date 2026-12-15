@@ -36,6 +36,7 @@ import {
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { DownloadLink } from "@/components/ui/DownloadLink";
+import { WorkNotesCard } from "@/components/staff/WorkNotes";
 import { getApiErrorMessage } from "@/lib/api";
 import { useRequireAuth } from "@/hooks/useRequireAuth";
 import type { ProductionOrderDetail, ProductionOrderItem } from "@/lib/staff-types";
@@ -1257,6 +1258,14 @@ function ProductionOrderDetailContent() {
   const { order, design, items, package_orders, bundle, can_see_design, available_actions, embroidery_zones } = detail;
   // Optional on the wire — an older backend simply renders no card. See ProductionOrderDetail.
   const stageHistory = detail.stage_history ?? [];
+  // «الملاحظات» — every layout reads the same list; the full layout drops what its own
+  // intake / design cards already print, so a note never shows twice on one page.
+  const workNotes = detail.work_notes ?? [];
+  const fullLayoutNotes = workNotes.filter(
+    (n) =>
+      !(n.kind === "order" && order.intake?.notes?.trim() === n.text) &&
+      !(n.kind === "design" && design?.notes?.trim() === n.text)
+  );
   const intake = order.intake ?? null;
 
   // واتساب beside every phone this page prints. The number is stored the way the shop types
@@ -1373,6 +1382,7 @@ function ProductionOrderDetailContent() {
 
           {/* Details */}
           <section className="space-y-4">
+            <WorkNotesCard notes={workNotes} />
             {/* Student + context */}
             <article className="rounded-2xl border border-line bg-surface p-5 shadow-[var(--shadow-soft)]">
               <h2 className="font-display-ar text-lg font-bold text-ink">بيانات الطالب</h2>
@@ -1500,6 +1510,10 @@ function ProductionOrderDetailContent() {
         <div className="mx-auto max-w-xl space-y-4">
           {/* Catalog product photo — same storefront image every staff role sees */}
           <ProductPhotoCard imageUrl={order.product_image_url} productName={order.product_name} />
+
+          {/* «الملاحظات» — the order/counter note and the student's design note. Both used to
+              be stripped with `intake`/`design` for this layout (owner 2026-12-14). */}
+          <WorkNotesCard notes={workNotes} />
 
           {/* The embroiderer's work — per-zone checklist (auto-advances when all done) */}
           {showEmbroideryZones && (
@@ -2015,6 +2029,10 @@ function ProductionOrderDetailContent() {
               onChanged={load}
             />
           )}
+
+          {/* Notes this layout's own cards do not already print (e.g. a lean role, whose
+              intake card is stripped, or the cart's quantity note). */}
+          <WorkNotesCard notes={fullLayoutNotes} />
 
           {/* Intake card — full-set form bundles only */}
           {intake && (

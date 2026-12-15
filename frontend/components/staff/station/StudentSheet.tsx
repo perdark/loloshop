@@ -14,6 +14,7 @@ import { resolveUploadUrl } from "./types";
 import { Lightbox } from "./Lightbox";
 import { ZoneThumb } from "@/components/staff/ZoneThumb";
 import { PieceSpec } from "@/components/staff/PieceSpec";
+import { WorkNotesCard } from "@/components/staff/WorkNotes";
 import { Button } from "@/components/ui/Button";
 import { ORDER_STATUS_LABELS } from "@/lib/constants";
 import { toArabicDigits } from "@/lib/format";
@@ -313,6 +314,9 @@ function PieceCard({
           robes the zone list below is usually empty. Renders nothing for other stations
           (spec is null there), so التطريز/الفصال/الكوي cards are unchanged. */}
       <PieceSpec spec={piece.spec} measurements={piece.measurements} onOpenImage={onOpenImage} />
+
+      {/* «الملاحظات» — before the zones, so the note is read before the first stitch. */}
+      <WorkNotesCard notes={piece.notes} compact />
 
       {/* Zone list — a tickable checklist for التطريز, the same rows read-only for التجهيز */}
       {zones && zones.length > 0 && (

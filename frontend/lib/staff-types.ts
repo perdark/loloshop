@@ -156,6 +156,12 @@ export interface ProductionQueueItem {
    * The prep queue is ~64% robes, so for most pieces this is the only content on the card.
    */
   spec?: PieceSpecRow[];
+  /**
+   * Station console only (?station=1), التطريز rows. Every note written for this piece —
+   * the order/counter note, the student's design note, the «ملاحظة» option line. Before
+   * 2026-12-14 the التطريز card printed zones only, so none of these reached محمد عماد.
+   */
+  notes?: WorkNote[];
   /** Station console only, التجهيز rows: robe measurements. Gated in SQL — null elsewhere. */
   measurements?: RobeMeasurements | null;
   /** Station console only, الكوي + التجهيز rows: backend-granted advance (never derived client-side). */
@@ -296,6 +302,19 @@ export interface OrderIntake {
 }
 
 /** Full detail from GET /production/orders/:id */
+/**
+ * One free-text note for the shop about a piece (backend lib/workNotes.js). Only the words
+ * travel — never the phone/deposit that sit beside an order note in `intake`.
+ * · order    — the ممثل's / counter's «ملاحظات» (checkout group) or the order's own note
+ * · design   — what the student typed beside a designed sash
+ * · customer — the «ملاحظة» option line on a قبعة/وشاح
+ */
+export interface WorkNote {
+  kind: "order" | "design" | "customer";
+  label: string;
+  text: string;
+}
+
 export interface ProductionOrderDetail {
   order: {
     id: string;
@@ -388,6 +407,12 @@ export interface ProductionOrderDetail {
    * Each entry's `done` reflects whether that zone's stitching is finished.
    */
   embroidery_zones: { key: string; label: string; done: boolean }[];
+  /**
+   * «الملاحظات» for every role (order + design notes; the «ملاحظة» option line stays in
+   * `items`). The embroiderer and tailor layouts print it; the full layout prints only the
+   * parts its intake/design cards do not already show. Optional: an older backend sends none.
+   */
+  work_notes?: WorkNote[];
   /**
    * «منو نقلها؟» — who moved this piece between stages, and when.
    *

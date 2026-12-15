@@ -157,4 +157,60 @@ function buildQueueView(rows, f = {}) {
   };
 }
 
-module.exports = { buildQueueView, normalizeArabic, matchesQueueSearch, searchTokens, PER_PAGE };
+
+// ── «البحث الموحد» (2026-12-12) ────────────────────────────────────────────────────────────
+// One search box for every staff screen. Measured on prod over 30 days: staff opened ~29k
+// order pages against ~14k work moves (the 'claim' rows), and the owner's top complaint was
+// «البحث عن طلب يطول». The old searches each covered ONE screen: /staff filtered the rows of
+// the current tab + source + zone in the browser, and /staff/queue hid delivered pieces unless
+// that stage was picked. This answers «where is this piece, whatever stage it is in» from the
+// SAME rows and the SAME matcher /queue/view uses — so it can never show a row the person's
+// queue would not, and «احمد طب» means the same thing here as in every other box.
+const SEARCH_LIMIT = 20;
+// Pipeline order: what is still on the line first (in the order it moves), then ready, then
+// delivered — a worker searching is almost always looking for a piece they can still touch.
+const SEARCH_STAGE_ORDER = [
+  'design_complete', 'converting', 'embroidery', 'assembly', 'pressing', 'preparing', 'ready', 'delivered',
+];
+const stageRank = (s) => {
+  const i = SEARCH_STAGE_ORDER.indexOf(s);
+  return i === -1 ? SEARCH_STAGE_ORDER.length : i;
+};
+
+/**
+ * @param {object[]} rows  every row loadQueueRows returned for this person (already scoped)
+ * @param {string}   q     the typed query (at least 2 characters after folding, else no hits)
+ * @returns {{ data: object[], total: number, limit: number }}
+ */
+function buildSearchHits(rows, q, limit = SEARCH_LIMIT) {
+  const tokens = searchTokens(q);
+  if (!tokens.length || tokens.join('').length < 2) return { data: [], total: 0, limit };
+  const hits = rows.filter((r) => matchesQueueSearch(r, tokens));
+  hits.sort((a, b) =>
+    stageRank(a.status) - stageRank(b.status)
+    || String(a.student_name || '').localeCompare(String(b.student_name || ''), 'ar')
+  );
+  return {
+    // A slim row: enough to recognise the piece and open it. Money never rides along — this
+    // payload is the same for every role, and the order page applies its own per-role rules.
+    data: hits.slice(0, limit).map((r) => ({
+      id: r.id,
+      status: r.status,
+      student_name: r.student_name ?? null,
+      product_name: r.product_name ?? null,
+      product_type: r.product_type ?? null,
+      university_name: r.university_name ?? null,
+      department: r.department ?? null,
+      wholesaler_name: r.wholesaler_name ?? null,
+      batch_name: r.batch_name ?? null,
+      source: r.source ?? null,
+      deadline: r.deadline ?? null,
+      working_staff_name: r.working_staff_name ?? null,
+      piece_kind: r.piece_kind ?? null,
+    })),
+    total: hits.length,
+    limit,
+  };
+}
+
+module.exports = { buildQueueView, buildSearchHits, normalizeArabic, matchesQueueSearch, searchTokens, PER_PAGE, SEARCH_LIMIT };

@@ -113,9 +113,10 @@ export async function getQueue(
   stage?: OrderStatus,
   source?: "retail" | "wholesaler",
   zone?: string,
-  station?: boolean
+  station?: boolean,
+  onlyStages?: OrderStatus[]
 ): Promise<ProductionQueueItem[]> {
-  return (await getQueueScoped(stage, source, zone, station)).items;
+  return (await getQueueScoped(stage, source, zone, station, onlyStages)).items;
 }
 
 /**
@@ -135,15 +136,30 @@ export interface ScopedQueue {
   items: ProductionQueueItem[];
   myStages: OrderStatus[];
   viewStages: OrderStatus[];
+  /**
+   * Only when `onlyStages` was passed: how many rows each stage that was NOT downloaded
+   * holds (e.g. `{ delivered: 14000 }`), so a screen can still show that stage's chip.
+   */
+  skippedCounts: Partial<Record<OrderStatus, number>>;
 }
 
 export async function getQueueScoped(
   stage?: OrderStatus,
   source?: "retail" | "wholesaler",
   zone?: string,
-  station?: boolean
+  station?: boolean,
+  /**
+   * Download only these stages of the line (the backend intersects them with what this person
+   * may see) and get `skippedCounts` for the rest. ⚠️ WHY (owner 2026-12-14: «التطبيق بطيء»):
+   * 90 days of تم التسليم was ~80% of every station console's download.
+   */
+  onlyStages?: OrderStatus[],
+  /** تم التسليم window in days (1–90, backend default 90). */
+  deliveredDays?: number
 ): Promise<ScopedQueue> {
   const params: Record<string, string> = {};
+  if (onlyStages) params.stages = onlyStages.join(",");
+  if (deliveredDays) params.delivered_days = String(deliveredDays);
   if (stage) params.stage = stage;
   if (source) params.source = source;
   if (zone) params.zone = zone;
@@ -188,6 +204,7 @@ async function fetchQueueScoped(params: Record<string, string>): Promise<ScopedQ
     data: ProductionQueueItem[];
     my_stages?: OrderStatus[];
     view_stages?: OrderStatus[];
+    stage_counts?: Partial<Record<OrderStatus, number>>;
   }>("/production/queue", {
     params: Object.keys(params).length ? params : undefined,
   });
@@ -197,6 +214,7 @@ async function fetchQueueScoped(params: Record<string, string>): Promise<ScopedQ
     items: data.data ?? [],
     myStages: Array.isArray(data.my_stages) ? data.my_stages : [],
     viewStages: Array.isArray(data.view_stages) ? data.view_stages : [],
+    skippedCounts: data.stage_counts ?? {},
   };
 }
 
@@ -254,6 +272,47 @@ export async function getQueueView(p: QueueViewParams): Promise<QueueView> {
   if (p.q && p.q.trim()) params.q = p.q.trim();
   if (p.page && p.page > 1) params.page = String(p.page);
   const { data } = await api.get<QueueView>("/production/queue/view", { params });
+  return data;
+}
+
+/**
+ * One hit of the line-wide search. Slim on purpose: enough to recognise the piece and open it,
+ * never a price (the backend strips it, see buildSearchHits in backend/lib/queueView.js).
+ */
+export interface LineSearchHit {
+  id: string;
+  status: OrderStatus;
+  student_name: string | null;
+  product_name: string | null;
+  product_type: string | null;
+  university_name: string | null;
+  department: string | null;
+  wholesaler_name: string | null;
+  batch_name: string | null;
+  source: string | null;
+  deadline: string | null;
+  working_staff_name: string | null;
+  piece_kind: string | null;
+}
+
+export interface LineSearchResult {
+  data: LineSearchHit[];
+  /** True number of matches — `data` is capped (20), so "20 of 57" tells the worker to type more. */
+  total: number;
+  limit?: number;
+}
+
+/**
+ * GET /production/search?q=
+ * Searches every stage this staff member may see, delivered included, in one call — the
+ * "where is this order?" lookup that used to mean opening the queue, picking a stage, and
+ * typing the name again. Same matcher (Arabic folding, every word must match) as the queue box.
+ */
+export async function searchLine(q: string, signal?: AbortSignal): Promise<LineSearchResult> {
+  const { data } = await api.get<LineSearchResult>("/production/search", {
+    params: { q: q.trim() },
+    signal,
+  });
   return data;
 }
 

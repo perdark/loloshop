@@ -3,6 +3,7 @@ const { query, tx } = require('../lib/db');
 const { DEFAULT_ADDONS, normalizeSettlementAddons } = require('../lib/fullSetOrder');
 const { normalizeIqPhone } = require('../lib/otp');
 const { setBundleApproval, notifyUser } = require('../lib/orderApproval');
+const repArchive = require('../lib/repArchive');
 const memoCache = require('../lib/memoCache');
 const counts = require('../lib/counts');
 // Money-gate reveal logic lives in tvBoardController (single source of truth for the
@@ -289,8 +290,11 @@ async function updateCheckoutGroup(req, res) {
 }
 
 async function listWholesalers(req, res) {
+  // «أرشفة الممثل»: archived reps are hidden by default; ?archived=1 lists only the archived.
+  const archived = req.query.archived === '1' || req.query.archived === 'true';
   const { rows } = await query(
     `SELECT w.id, u.name, u.phone, u.email, w.referral_code, w.deadline, w.commission_rate, w.created_at,
+       w.archived_at,
        w.university_name, w.department, w.admin_price, w.wholesaler_price, w.pricing_addons,
        (SELECT COUNT(*)::int FROM students s WHERE s.wholesaler_id = w.id) AS student_count,
        (SELECT COUNT(*)::int FROM students s WHERE s.wholesaler_id = w.id AND s.status = 'pending_approval') AS pending_count,
@@ -302,7 +306,8 @@ async function listWholesalers(req, res) {
            AND o.wholesaler_approval = 'approved'
        ), 0) AS earned_commission
      FROM wholesalers w JOIN users u ON u.id = w.user_id
-     ORDER BY w.created_at DESC`
+     WHERE ${archived ? 'w.archived_at IS NOT NULL' : 'w.archived_at IS NULL'}
+     ORDER BY ${archived ? 'w.archived_at DESC' : 'w.created_at DESC'}`
   );
   const data = rows.map((r) => ({
     ...r,
@@ -512,6 +517,37 @@ async function deleteWholesaler(req, res) {
   invalidateJoinCaches(); // a deleted rep's link must stop resolving now, not in 60 seconds
   res.json({ data: { id } });
 }
+// ── «أرشفة الممثل» — archive / restore without deleting (lib/repArchive.js) ──
+// GET /admin/wholesalers/:id/archive-preview — what archiving would leave behind.
+async function wholesalerArchivePreview(req, res) {
+  res.json({ data: await repArchive.archivePreview(req.params.id) });
+}
+
+// POST /admin/wholesalers/:id/archive  { pending?: 'approve_all' | 'leave_for_admin' }
+async function archiveWholesaler(req, res) {
+  try {
+    const data = await repArchive.archiveRep({
+      wholesalerId: req.params.id,
+      actorUserId: req.user.id,
+      pending: (req.body && req.body.pending) || null,
+    });
+    invalidateJoinCaches(); // the referral link must stop resolving now
+    res.json({ data });
+  } catch (e) {
+    if (e.code === 'ERR_REP_HAS_PENDING') {
+      return res.status(409).json({ error: e.message, code: e.code, data: e.extra });
+    }
+    throw e;
+  }
+}
+
+// POST /admin/wholesalers/:id/restore — undo an archive.
+async function restoreWholesaler(req, res) {
+  const data = await repArchive.restoreRep({ wholesalerId: req.params.id, actorUserId: req.user.id });
+  invalidateJoinCaches();
+  res.json({ data });
+}
+
 // ── Sash side lock config (per wholesaler) ──
 // editable_sash_side: 'left' | 'right' | null (null = both editable)
 // locked_side_design: Fabric JSON for the locked (non-editable) side.
@@ -1098,6 +1134,7 @@ module.exports = {
   appStats, usageStats, pushAudience, pushSend, pushHistory,
   analytics, accounting, updateOrderCost, updateCheckoutGroup,
   listWholesalers, createWholesaler, updateWholesaler, updateDeadline, updatePricing, deleteWholesaler,
+  wholesalerArchivePreview, archiveWholesaler, restoreWholesaler,
   getWholesalerSashConfig, updateWholesalerSashConfig,
   wholesalerStudents, toggleEditException,
   listStaff, createStaff, updateStaffType, updateStaffScope, updateStaffPassword, deleteStaff,

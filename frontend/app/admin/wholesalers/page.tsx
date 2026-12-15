@@ -3,8 +3,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import {
+  archiveWholesaler,
   createWholesaler,
   deleteWholesaler,
+  getWholesalerArchivePreview,
+  restoreWholesaler,
+  type RepArchivePreview,
+  type RepPendingChoice,
   extendWholesalerDeadline,
   getAdminWholesalers,
   getWholesalerSashConfig,
@@ -50,6 +55,12 @@ export default function AdminWholesalersPage() {
   const [pricingOpen, setPricingOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<AdminWholesaler | null>(null);
+  // «أرشفة الممثل» — hide + lock out a rep without deleting anything.
+  const [showArchived, setShowArchived] = useState(false);
+  const [archiveTarget, setArchiveTarget] = useState<AdminWholesaler | null>(null);
+  const [archivePreview, setArchivePreview] = useState<RepArchivePreview | null>(null);
+  const [archivePending, setArchivePending] = useState<RepPendingChoice | null>(null);
+  const [restoreTarget, setRestoreTarget] = useState<AdminWholesaler | null>(null);
   const [sashOpen, setSashOpen] = useState(false);
   const [sashConfig, setSashConfig] = useState<WholesalerSashConfig | null>(null);
   const [sashLoading, setSashLoading] = useState(false);
@@ -86,7 +97,7 @@ export default function AdminWholesalersPage() {
     setLoading(true);
     setFetchError(false);
     try {
-      const data = await getAdminWholesalers();
+      const data = await getAdminWholesalers({ archived: showArchived });
       setWholesalers(data);
     } catch {
       toast.error("تعذر تحميل الممثلين");
@@ -94,7 +105,53 @@ export default function AdminWholesalersPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [showArchived]);
+
+  async function openArchive(w: AdminWholesaler) {
+    setArchiveTarget(w);
+    setArchivePreview(null);
+    setArchivePending(null);
+    try {
+      setArchivePreview(await getWholesalerArchivePreview(w.id));
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "تعذر تحميل بيانات الممثل"));
+      setArchiveTarget(null);
+    }
+  }
+
+  async function handleArchive() {
+    if (!archiveTarget || !archivePreview) return;
+    if (archivePreview.pendingBundles.length && !archivePending) {
+      toast.error("اختر شنو نسوي بالطلبات اللي تنتظر موافقة الممثل");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await archiveWholesaler(archiveTarget.id, archivePending ?? undefined);
+      toast.success(`تمت أرشفة «${archiveTarget.name}»`);
+      setArchiveTarget(null);
+      load();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "تعذرت الأرشفة"));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleRestore() {
+    if (!restoreTarget) return;
+    setSubmitting(true);
+    try {
+      await restoreWholesaler(restoreTarget.id);
+      toast.success(`رجع «${restoreTarget.name}» للممثلين الحاليين`);
+      setRestoreTarget(null);
+      load();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "تعذر الإرجاع"));
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   useEffect(() => {
      
@@ -282,6 +339,26 @@ export default function AdminWholesalersPage() {
         }
       />
 
+      <div className="mb-4 inline-flex rounded-full border border-line bg-white/60 p-1" role="tablist">
+        {[
+          { key: false, label: "الحاليون" },
+          { key: true, label: "المؤرشفون" },
+        ].map((t) => (
+          <button
+            key={String(t.key)}
+            type="button"
+            role="tab"
+            aria-selected={showArchived === t.key}
+            onClick={() => setShowArchived(t.key)}
+            className={`min-h-10 rounded-full px-4 text-sm font-semibold transition-colors ${
+              showArchived === t.key ? "bg-ink text-white" : "text-ink-soft hover:text-ink"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
       {loading ? (
         <div className="space-y-3 animate-fade-page-in" aria-hidden>
           {Array.from({ length: 3 }).map((_, i) => (
@@ -295,7 +372,7 @@ export default function AdminWholesalersPage() {
           <Button className="mt-4" onClick={load}>إعادة المحاولة</Button>
         </div>
       ) : wholesalers.length === 0 ? (
-        <EmptyState message="لا يوجد ممثلون" />
+        <EmptyState message={showArchived ? "لا يوجد ممثلون مؤرشفون" : "لا يوجد ممثلون"} />
       ) : (
         <div className="space-y-4">
           {wholesalers.map((w) => (
@@ -306,6 +383,11 @@ export default function AdminWholesalersPage() {
               <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                 <div>
                   <h3 className="font-display text-lg font-bold text-ink">{w.name}</h3>
+                  {w.archivedAt && (
+                    <p className="mt-1 text-xs font-semibold text-ink-soft">
+                      مؤرشف منذ {formatDateIQ(w.archivedAt)}، ما يگدر يسجل دخول ورابطه متوقف
+                    </p>
+                  )}
                   <p className="text-sm text-ink-soft" dir="ltr">{w.phone}</p>
                   {(w.universityName || w.department) && (
                     <p className="mt-1 text-sm text-ink">
@@ -390,6 +472,15 @@ export default function AdminWholesalersPage() {
                   <Button variant="ghost" onClick={() => openSashConfig(w)}>
                     إعدادات الوشاح
                   </Button>
+                  {w.archivedAt ? (
+                    <Button variant="ghost" onClick={() => setRestoreTarget(w)}>
+                      إرجاع
+                    </Button>
+                  ) : (
+                    <Button variant="ghost" onClick={() => openArchive(w)}>
+                      أرشفة
+                    </Button>
+                  )}
                   <Button
                     variant="danger"
                     onClick={() => setDeleteTarget(w)}
@@ -733,6 +824,107 @@ export default function AdminWholesalersPage() {
       >
         <p className="text-sm text-ink-soft">
           سيُحذف حساب الممثل «{deleteTarget?.name}» نهائياً وسيُلغى ربط الطلاب به. لا يمكن التراجع.
+        </p>
+        <p className="mt-2 text-sm text-ink">
+          إذا تريد بس تخفيه وتقفل دخوله وتبقى طلباته وأرباحه وصوره، استخدم «أرشفة» بدل الحذف.
+        </p>
+      </Modal>
+
+      {/* ── «أرشفة الممثل» — nothing is deleted ── */}
+      <Modal
+        open={!!archiveTarget}
+        onClose={() => setArchiveTarget(null)}
+        title={`أرشفة «${archiveTarget?.name ?? ""}»`}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setArchiveTarget(null)}>إلغاء</Button>
+            <Button
+              loading={submitting}
+              disabled={!archivePreview || (archivePreview.pendingBundles.length > 0 && !archivePending)}
+              onClick={handleArchive}
+            >
+              أرشفة
+            </Button>
+          </>
+        }
+      >
+        {!archivePreview ? (
+          <PageLoader />
+        ) : (
+          <div className="space-y-3 text-sm text-ink">
+            <p className="text-ink-soft">
+              الممثل يختفي من القوائم ومن صفحة الانضمام، رابط الدعوة يتوقف، وما يگدر يسجل دخول.
+              ما ينمسح شي: الطلاب والطلبات والأرباح والتصاميم والصور تبقى، والطلبات المفتوحة تكمل بالإنتاج.
+            </p>
+            <p>
+              <span className="text-[var(--shop-muted)]">الطلاب: </span>
+              <span className="tabular-nums">{archivePreview.students}</span>
+              <span className="mx-2 text-ink/30">|</span>
+              <span className="text-[var(--shop-muted)]">طلبات مفتوحة: </span>
+              <span className="tabular-nums">{archivePreview.openOrders}</span>
+              <span className="mx-2 text-ink/30">|</span>
+              <span className="text-[var(--shop-muted)]">مسلّمة: </span>
+              <span className="tabular-nums">{archivePreview.deliveredOrders}</span>
+            </p>
+            {archivePreview.pendingStudents > 0 && (
+              <p className="text-ink-soft">
+                {archivePreview.pendingStudents} طالب ينتظر قبول الممثل للانضمام، راح يبقون معلّقين.
+              </p>
+            )}
+            {archivePreview.pendingBundles.length > 0 && (
+              <div className="rounded-xl border border-orange/40 bg-beige p-3">
+                <p className="font-semibold">
+                  {archivePreview.pendingBundles.length} طلب ينتظر موافقة هذا الممثل. بعد الأرشفة هو ما يگدر يوافق، فشنو نسوي بيها؟
+                </p>
+                <ul className="mt-2 space-y-1 text-ink-soft">
+                  {archivePreview.pendingBundles.slice(0, 8).map((b) => (
+                    <li key={b.checkoutGroupId}>
+                      {b.studentName}، {b.pieces} قطعة، {formatDateIQ(b.submittedAt)}
+                    </li>
+                  ))}
+                  {archivePreview.pendingBundles.length > 8 && (
+                    <li>و{archivePreview.pendingBundles.length - 8} غيرها</li>
+                  )}
+                </ul>
+                <div className="mt-3 space-y-2">
+                  <label className="flex items-start gap-2">
+                    <input
+                      type="radio"
+                      name="archive-pending"
+                      checked={archivePending === "approve_all"}
+                      onChange={() => setArchivePending("approve_all")}
+                    />
+                    <span>أوافق عليها كلها الآن باسم الإدارة (تدخل الإنتاج ويوصل إشعار للطالب)</span>
+                  </label>
+                  <label className="flex items-start gap-2">
+                    <input
+                      type="radio"
+                      name="archive-pending"
+                      checked={archivePending === "leave_for_admin"}
+                      onChange={() => setArchivePending("leave_for_admin")}
+                    />
+                    <span>أخليها للإدارة، توافق أو ترجع كل طلب بنفسها من الطلبات المعلّقة</span>
+                  </label>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={!!restoreTarget}
+        onClose={() => setRestoreTarget(null)}
+        title={`إرجاع «${restoreTarget?.name ?? ""}»`}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setRestoreTarget(null)}>إلغاء</Button>
+            <Button loading={submitting} onClick={handleRestore}>إرجاع</Button>
+          </>
+        }
+      >
+        <p className="text-sm text-ink-soft">
+          يرجع الممثل للقوائم، رابط الدعوة يشتغل، ويگدر يسجل دخول من جديد.
         </p>
       </Modal>
     </div>

@@ -3,6 +3,7 @@
 import { Suspense, useState } from "react";
 import Link from "next/link";
 import { StaffSidebar } from "@/components/staff/StaffSidebar";
+import { StaffSearch, StaffSearchButton } from "@/components/staff/StaffSearch";
 import { BrandMark } from "@/components/ui/BrandLogo";
 import { PageLoader } from "@/components/ui/Spinner";
 import { useRequireAuth } from "@/hooks/useRequireAuth";
@@ -54,6 +55,7 @@ function StaffShell({ children }: { children: React.ReactNode }) {
             {isAdmin ? "الإنتاج والمتابعة" : "لوحة الموظف"}
           </span>
           <div className="ms-auto flex items-center gap-2">
+            <StaffSearchButton variant="icon" />
             {isAdmin && (
               <Link
                 href="/admin"
@@ -65,6 +67,9 @@ function StaffShell({ children }: { children: React.ReactNode }) {
             <BrandMark size={36} />
           </div>
         </header>
+
+        {/* One panel for the whole staff area; every search button opens this same copy. */}
+        <StaffSearch />
 
         <main className="safe-bottom safe-px-4 py-4 lg:p-8 animate-fade-page-in">{children}</main>
       </div>

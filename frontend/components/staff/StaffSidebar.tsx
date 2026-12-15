@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { BrandMark } from "@/components/ui/BrandLogo";
+import { StaffSearchButton } from "@/components/staff/StaffSearch";
 import { logout, setSkipDashboardRedirect } from "@/lib/auth";
 import { toast } from "sonner";
 import { ORDER_STATUS_LABELS, STAFF_TYPE_LABELS } from "@/lib/constants";
@@ -198,6 +199,7 @@ function getNavLinks(staffTypes: StaffType[], isAdmin: boolean): NavLink[] {
           ]),
       { href: "/staff/tailor", label: "الفصال", icon: iconScissors(), prefix: true },
       { href: "/staff/shelf", label: "رف التجهيز", icon: iconClipboard(), prefix: true },
+      { href: "/staff/prep", label: "التجهيز السريع", icon: iconClipboard(), prefix: true },
     ];
   }
   // Every production-role staffer also gets the live production console — the same
@@ -236,6 +238,10 @@ function getNavLinks(staffTypes: StaffType[], isAdmin: boolean): NavLink[] {
       icon: iconClipboard(),
       prefix: true,
     });
+  }
+  // «التجهيز السريع» — the preparer's own screen (multi-select moves, hand-off from the list).
+  if (staffTypes.includes("preparer")) {
+    links.push({ href: "/staff/prep", label: "التجهيز السريع", icon: iconClipboard(), prefix: true });
   }
   if (staffTypes.includes("tailor")) {
     // مفصل (ابو عبدو): the parallel «الفصال» console — a retail-only tailoring to-do
@@ -346,6 +352,10 @@ export function StaffSidebar({ user, open, onClose }: StaffSidebarProps) {
             <p className="mt-0.5 text-xs font-medium text-orange-ink">{typeLabel}</p>
           </div>
         </div>
+      </div>
+
+      <div className="border-b border-line px-3 py-3">
+        <StaffSearchButton variant="bar" />
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-0.5" aria-label="قائمة الموظف">

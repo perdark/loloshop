@@ -41,6 +41,7 @@ import { StudentSheet } from "@/components/staff/station/StudentSheet";
 import { isPieceOverdue, type AdvancedGhost, type StationPiece } from "@/components/staff/station/types";
 import { getQueue, advanceOrder, advanceBulk } from "@/lib/staff";
 import { getApiErrorMessage } from "@/lib/api";
+import { readScreenCache, writeScreenCache } from "@/lib/screenCache";
 import { useProductionEvents } from "@/hooks/useProductionEvents";
 import { useCoalesced } from "@/hooks/useCoalesced";
 import { useRenderCap, ShowMoreButton } from "@/hooks/useRenderCap";
@@ -79,6 +80,14 @@ const VIEW_META: Record<View, { tab: string; empty: string }> = {
 };
 
 const STORAGE_KEY = "loloshop-prep-console";
+
+// The last line this tab loaded — module scope, memory only (gone on reload/logout).
+// ⚠️ WHY (owner 2026-12-14: «التطبيق بطيء»): opening an order unmounts this console and
+// coming back remounted it EMPTY behind a spinner until the whole line downloaded again.
+// The preparer opened ~10,000 order pages in the 30 days to 2026-12-12, each one followed by
+// that wait. Now the list is painted at once and refreshed silently; SSE keeps it live.
+// Cached per signed-in user in lib/screenCache (memory only).
+const PREP_CACHE = "prep-queue";
 
 interface Stored {
   view?: View;
@@ -203,9 +212,15 @@ export function PrepConsole({ showSourceFilter }: { showSourceFilter: boolean })
   );
   const [repFilter, setRepFilter] = useState(stored.repFilter ?? "");
   const [garment, setGarment] = useState(stored.garment ?? "");
-  const [rows, setRows] = useState<ProductionQueueItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadedOnce, setLoadedOnce] = useState(false);
+  // Painted from the last load of this tab (see PREP_CACHE) and refreshed silently behind it.
+  const [rows, setRows] = useState<ProductionQueueItem[]>(
+    () => readScreenCache<ProductionQueueItem[]>(PREP_CACHE) ?? [],
+  );
+  const [loading, setLoading] = useState(() => !readScreenCache(PREP_CACHE));
+  const [loadedOnce, setLoadedOnce] = useState(() => !!readScreenCache(PREP_CACHE));
+  // One download of the line at a time; a burst of events folds into ONE follow-up.
+  const inFlight = useRef(false);
+  const again = useRef(false);
   const [fetchError, setFetchError] = useState(false);
   const [busyKeys, setBusyKeys] = useState<Set<string>>(new Set());
   const [openStudentKey, setOpenStudentKey] = useState<string | null>(
@@ -230,12 +245,21 @@ export function PrepConsole({ showSourceFilter }: { showSourceFilter: boolean })
   }, [view, search, sourceFilter, repFilter, garment, openStudentKey]);
 
   const load = useCallback(
-    async ({ silent = false }: { silent?: boolean } = {}) => {
+    async function run({ silent = false }: { silent?: boolean } = {}): Promise<void> {
+      if (inFlight.current) {
+        again.current = true;
+        return;
+      }
+      inFlight.current = true;
       if (!silent) setLoading(true);
       setFetchError(false);
       try {
         // station=1 is what attaches `zones` (artwork) and the backend-granted advance.
-        const data = await getQueue(undefined, undefined, undefined, true);
+        // Only قيد التجهيز + جاهزة: they are this screen's only two tabs, and the rest of the
+        // line (90 days of تم التسليم above all) was most of the download (owner 2026-12-14).
+        // `set_pieces` still covers the whole set — the backend reads it per group.
+        const data = await getQueue(undefined, undefined, undefined, true, ["preparing", "ready"]);
+        writeScreenCache(PREP_CACHE, data);
         setRows(data);
         setLoadedOnce(true);
       } catch (err) {
@@ -245,13 +269,19 @@ export function PrepConsole({ showSourceFilter }: { showSourceFilter: boolean })
         }
       } finally {
         if (!silent) setLoading(false);
+        inFlight.current = false;
+        if (again.current) {
+          again.current = false;
+          void run({ silent: true });
+        }
       }
     },
     []
   );
 
   useEffect(() => {
-    void load();
+    // A cached line is already on screen — refresh it without the spinner.
+    void load({ silent: !!readScreenCache(PREP_CACHE) });
   }, [load]);
 
   // Live: a piece arriving from الكوي must appear without the worker refreshing.

@@ -104,6 +104,9 @@ app.get('/api/health', async (req, res) => {
   }
 });
 
+// gzip every JSON answer under /api — see lib/jsonGzip.js for why this came back.
+app.use('/api', require('./lib/jsonGzip').jsonGzip);
+
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/join', require('./routes/join'));
 app.use('/api/admin', require('./routes/admin'));

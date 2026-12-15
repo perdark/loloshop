@@ -61,6 +61,9 @@ router.get('/wholesalers/:id/sash-config', c.getWholesalerSashConfig);
 router.put('/wholesalers/:id/sash-config', c.updateWholesalerSashConfig);
 router.get('/wholesalers/:id/students', c.wholesalerStudents);
 router.get('/wholesalers/:id/orders', staff.wholesalerOrders);
+router.get('/wholesalers/:id/archive-preview', c.wholesalerArchivePreview);
+router.post('/wholesalers/:id/archive', c.archiveWholesaler);
+router.post('/wholesalers/:id/restore', c.restoreWholesaler);
 router.delete('/wholesalers/:id', c.deleteWholesaler);
 router.post('/students/:id/edit-exception', c.toggleEditException);
 
