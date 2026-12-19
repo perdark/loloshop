@@ -129,7 +129,7 @@ async function dailyReport(dateISO, now = new Date()) {
               SELECT COUNT(*) AS actions
                 FROM staff_activity_log
                WHERE user_id = u.id
-                 AND (created_at AT TIME ZONE 'UTC' AT TIME ZONE $2)::date = $1::date
+                 AND (created_at AT TIME ZONE $2)::date = $1::date
             ) a ON TRUE
        -- «حركات الشغل» (2026-10-14): finished work only. production_actions above is every
        -- staff_activity_log row, and ~75% of those are «claim» — picking a piece up is not doing

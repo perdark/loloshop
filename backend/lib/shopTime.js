@@ -23,7 +23,11 @@ function localParts(date = new Date(), timeZone = DEFAULT_TZ) {
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
-    hour12: false,
+    // ⚠️ hourCycle 'h23', NEVER hour12:false. On Node 20 (prod) hour12:false renders midnight
+    // as «24», so 00:15 read as minute 1455 and «رسالة لولو» fired all hour 00:xx as if it were
+    // the END of the new day, built from 15 minutes of data (measured 2026-12-19). The `% 24`
+    // below is the second guard, for any ICU that ignores hourCycle.
+    hourCycle: 'h23',
   })
     .formatToParts(date)
     .reduce((acc, p) => {
@@ -32,7 +36,7 @@ function localParts(date = new Date(), timeZone = DEFAULT_TZ) {
     }, {});
   return {
     date: `${parts.year}-${parts.month}-${parts.day}`,
-    minutes: Number(parts.hour) * 60 + Number(parts.minute),
+    minutes: (Number(parts.hour) % 24) * 60 + Number(parts.minute),
   };
 }
 
