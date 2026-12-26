@@ -1,5 +1,12 @@
 // Shared pg-boss handle. The API process uses it only to SEND; worker.js also WORKs.
 // Tables live in the same Neon DB under the `pgboss` schema (auto-created on start).
+// ⚠️ MUST RUN BEFORE pg-boss IS REQUIRED. pg-boss 10 calls cronParser.parseExpression(), which
+// cron-parser 5 renamed. v4 is every version with GHSA-r9w7-75q6-r884, so package.json overrides
+// it to v5 and this line puts the old name back. Without it every boss.schedule() throws: no
+// staff report, no «نجم اليوم», no calligraphy sweep. Remove both once pg-boss is upgraded.
+const cronParser = require('cron-parser');
+cronParser.parseExpression ??= (expression, options) =>
+  cronParser.CronExpressionParser.parse(expression, options);
 const PgBoss = require('pg-boss');
 
 const QUEUE_GENERATION = 'calligraphy-generate';

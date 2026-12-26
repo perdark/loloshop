@@ -48,6 +48,7 @@
   "overrides": {
     "readdir-glob": {
       "minimatch": "^11.0.3"
-    }
+    },
+    "cron-parser": "^5.12.0"
   }
 }
