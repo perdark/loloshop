@@ -25,8 +25,15 @@ module.exports = {
         PORT: 4000,
         TZ,
       },
-      // 300M restart-looped under load (sharp crops spike memory); box has 24GB.
-      max_memory_restart: '800M',
+      // 300M restart-looped under load, and 800M did it again on 2026-12-25 (973 MB) and
+      // 2026-12-26 (881 MB → outage, see lib/gracefulShutdown.js). A 45 s local load test
+      // showed no leak: after a forced GC the live heap is ~55 MB, but the process keeps the
+      // ~600 MB it once needed for the big queue reads. On 5.7k pieces it levels off at
+      // 600–690 MB and prod holds more, so 800M sat inside normal use. (A slow leak over days
+      // is not ruled out: watch `pm2 ls`.) The box has 8 GB shared with other projects — do not raise it blindly.
+      max_memory_restart: '1500M',
+      // PM2's default is 1.6 s, then SIGKILL. Must stay ABOVE HARD_CAP_MS (5 s).
+      kill_timeout: 8000,
     },
     {
       name: 'loloshop-web',

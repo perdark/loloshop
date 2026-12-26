@@ -15,7 +15,14 @@
 /** @type {Set<import('http').ServerResponse>} */
 const clients = new Set();
 
+let closed = false;
+
 function addClient(res) {
+  // Shutting down: a stream opened now would hold the process until the hard cap.
+  if (closed) {
+    res.end();
+    return () => {};
+  }
   clients.add(res);
   return () => clients.delete(res);
 }
@@ -61,4 +68,18 @@ function ping() {
 }
 setInterval(ping, 25_000).unref();
 
-module.exports = { addClient, publish, onPublish };
+// Shutdown only (lib/gracefulShutdown.js): end every live stream so server.close() can finish.
+// The browsers reconnect by themselves once the API is back.
+function closeAll() {
+  closed = true;
+  for (const res of clients) {
+    try {
+      res.end();
+    } catch {
+      /* already gone */
+    }
+  }
+  clients.clear();
+}
+
+module.exports = { addClient, publish, onPublish, closeAll };

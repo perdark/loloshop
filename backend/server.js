@@ -162,16 +162,9 @@ app.use((err, req, res, next) => {
 const port = parseInt(process.env.PORT || '4000', 10);
 const server = app.listen(port, () => console.log(`LoloShop API on :${port}`));
 
-// Graceful shutdown — on PM2 reload/deploy, stop accepting new connections and let
-// in-flight requests (and SSE streams) finish instead of being killed mid-write.
-function shutdown(signal) {
-  console.log(`${signal} received — closing server…`);
-  server.close(() => {
-    console.log('Server closed.');
-    process.exit(0);
-  });
-  // Hard cap so a stuck connection can't block the deploy forever.
-  setTimeout(() => process.exit(1), 10_000).unref();
-}
+// Graceful shutdown — see lib/gracefulShutdown.js for the outage this prevents.
+const shutdown = require('./lib/gracefulShutdown').createShutdown(server, {
+  closeStreams: require('./lib/eventBus').closeAll,
+});
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));

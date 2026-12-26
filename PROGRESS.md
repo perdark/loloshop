@@ -1,5 +1,16 @@
 # Progress
 
+## 2026-12-26 — 🚑 The API stayed down 22 min after a memory restart (branch `fix/api-restart-outage`, shipped to `main`)
+
+- **Outage 18:30–18:52 Baghdad.** `loloshop-api` passed `max_memory_restart` (881 MB > 800M). PM2 tried to restart it,
+  could not stop it in time, and left it `errored`. Brought back by hand with `pm2 restart loloshop-api`.
+- **Why it would not stop:** `server.close()` waits for the SSE streams of open screens, which never end. One open
+  screen = 10,014 ms locally; PM2 waits 1.6 s. Now `lib/gracefulShutdown.js` ends the streams first: **26 ms, exit 0**.
+- **Config:** API `kill_timeout: 8000`, `max_memory_restart: '1500M'` (local load levels off at 600–690 MB on 5.7k pieces).
+- ⚠️ The deploy that ships this still stops the OLD process under the OLD 1.6 s: check `pm2 ls` right after it.
+- Verified in a browser: /staff/queue open, API stopped (23 ms) and started, the screen reconnected and reloaded by itself.
+- Tests: `test/gracefulShutdown.test.js` (5). Five other tests fail on clean `main` too (snapshot / shared-DB flakes).
+
 ## 2026-12-14 — 📦 شاشة «التجهيز السريع» بـUI SDK (branch `feat/staff-preparer-screen` فوق `feat/staff-global-search`, غير مدموج)
 
 - **ليش:** الخطوة 2 من خطة الأدوار. انس (مجهّز) فتح صفحات الطلب ~10.1 ألف مرة مقابل ~3.4 ألف حركة، 187 دقيقة باليوم.
