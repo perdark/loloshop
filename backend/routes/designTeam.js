@@ -11,7 +11,7 @@ const loginLimit = rateLimit({ windowMs: 15 * 60 * 1000, max: 20 });
 
 // Public, key-gated portal endpoints. They must precede the JWT middleware.
 router.get('/portal/members', portalLimit, c.portalMembers);
-router.post('/portal/login', loginLimit, accountLoginLimit, c.portalLogin);
+router.post('/portal/login', loginLimit, accountLoginLimit('user_id'), c.portalLogin);
 
 // All workspace endpoints use a JWT. attachTeamMember only loads roster state;
 // each route below selects the required capability explicitly.

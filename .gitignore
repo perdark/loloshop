@@ -93,3 +93,6 @@ __pycache__/
 # PNG per submission. Regenerate from the live site rather than carrying every past
 # submission's frames in the tree forever.
 appstore/
+
+# Local recovery working files — may hold customer data (phone numbers). Never commit.
+recovery/

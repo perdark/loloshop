@@ -42,7 +42,7 @@ const otpLimit = rateLimit({ windowMs: 60 * 60 * 1000, max: envInt('OTP_IP_MAX_P
 const verifyLimit = rateLimit({ windowMs: 15 * 60 * 1000, max: envInt('OTP_VERIFY_IP_MAX', 100) });
 
 router.post('/register', otpLimit, c.register);
-router.post('/login', loginLimit, accountLoginLimit, c.login);
+router.post('/login', loginLimit, accountLoginLimit('phone'), c.login);
 router.post('/login-verify', verifyLimit, c.loginVerifyOtp);
 router.get('/me', authRequired, c.me);
 router.patch('/me', authRequired, c.updateMe);
@@ -61,6 +61,6 @@ router.post('/account/delete', authRequired, deleteLimit, account.deleteAccount)
 // Private staff portal (phoneless staff: name + password, no OTP). Key-gated; see authController.
 const portalLimit = rateLimit({ windowMs: 15 * 60 * 1000, max: 30 });
 router.get('/staff-portal/members', portalLimit, c.staffPortalMembers);
-router.post('/staff-portal-login', loginLimit, accountLoginLimit, c.staffPortalLogin);
+router.post('/staff-portal-login', loginLimit, accountLoginLimit('staff_id'), c.staffPortalLogin);
 
 module.exports = router;

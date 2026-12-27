@@ -9,7 +9,7 @@ const portalLimit = rateLimit({ windowMs: 15 * 60 * 1000, max: 30 });
 const loginLimit = rateLimit({ windowMs: 15 * 60 * 1000, max: 20 });
 
 router.get('/portal/members', portalLimit, c.portalMembers);
-router.post('/portal-login', loginLimit, accountLoginLimit, c.portalLogin);
+router.post('/portal-login', loginLimit, accountLoginLimit('worker_id'), c.portalLogin);
 
 // Everything below requires a JWT; attachWorker adds req.worker (the caller's roster row).
 router.use(authRequired, c.attachWorker);
